@@ -4,6 +4,7 @@ module parser_test_callbacks
 
   type, extends(fyajl_callbacks) :: recorder
     character(:), allocatable :: trace
+    character(64) :: rejection = 'Value rejected by test callback.'
     integer :: events = 0, stop_at = -1
     logical :: keep_trace = .true.
   contains
@@ -13,70 +14,78 @@ module parser_test_callbacks
 
 contains
 
-  integer function record (this, event) result(code)
+  subroutine record (this, event, message)
     class(recorder), intent(inout) :: this
     character(*), intent(in) :: event
+    character(:), allocatable, intent(out) :: message
 
     this%events = this%events + 1
     if (this%keep_trace) this%trace = this%trace // event // '|'
-    code = FYAJL_CONTINUE_PARSING
-    if (this%events == this%stop_at) code = FYAJL_TERMINATE_PARSING
-  end function record
+    if (this%events == this%stop_at) message = trim(this%rejection)
+  end subroutine record
 
-  integer function start_map (this) result(code)
+  subroutine start_map (this, message)
     class(recorder) :: this
-    code = record(this, '{')
-  end function start_map
+    character(:), allocatable, intent(out) :: message
+    call record(this, '{', message)
+  end subroutine start_map
 
-  integer function end_map (this) result(code)
+  subroutine end_map (this, message)
     class(recorder) :: this
-    code = record(this, '}')
-  end function end_map
+    character(:), allocatable, intent(out) :: message
+    call record(this, '}', message)
+  end subroutine end_map
 
-  integer function start_array (this) result(code)
+  subroutine start_array (this, message)
     class(recorder) :: this
-    code = record(this, '[')
-  end function start_array
+    character(:), allocatable, intent(out) :: message
+    call record(this, '[', message)
+  end subroutine start_array
 
-  integer function end_array (this) result(code)
+  subroutine end_array (this, message)
     class(recorder) :: this
-    code = record(this, ']')
-  end function end_array
+    character(:), allocatable, intent(out) :: message
+    call record(this, ']', message)
+  end subroutine end_array
 
-  integer function null_value (this) result(code)
+  subroutine null_value (this, message)
     class(recorder) :: this
-    code = record(this, 'null')
-  end function null_value
+    character(:), allocatable, intent(out) :: message
+    call record(this, 'null', message)
+  end subroutine null_value
 
-  integer function logical_value (this, value) result(code)
+  subroutine logical_value (this, value, message)
     class(recorder) :: this
     logical, intent(in) :: value
+    character(:), allocatable, intent(out) :: message
 
     if (value) then
-      code = record(this, 'true')
+      call record(this, 'true', message)
     else
-      code = record(this, 'false')
+      call record(this, 'false', message)
     end if
-  end function logical_value
+  end subroutine logical_value
 
-  integer function integer_value (this, value) result(code)
+  subroutine integer_value (this, value, message)
     class(recorder) :: this
     integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     character(24) :: number
 
     if (this%keep_trace) then
       write(number, '(i0)') value
-      code = record(this, 'I' // trim(number))
+      call record(this, 'I' // trim(number), message)
     else
-      code = record(this, '')
+      call record(this, '', message)
     end if
-  end function integer_value
+  end subroutine integer_value
 
-  integer function double_value (this, value) result(code)
+  subroutine double_value (this, value, message)
     class(recorder) :: this
     real(FYAJL_REAL_KIND), intent(in) :: value
-    code = record(this, real_event(value))
-  end function double_value
+    character(:), allocatable, intent(out) :: message
+    call record(this, real_event(value), message)
+  end subroutine double_value
 
   function real_event (value) result(event)
     real(FYAJL_REAL_KIND), intent(in) :: value
@@ -85,17 +94,19 @@ contains
     write(event, '("R",z16.16)') transfer(value, 0_FYAJL_INTEGER_KIND)
   end function real_event
 
-  integer function map_key (this, value) result(code)
+  subroutine map_key (this, value, message)
     class(recorder) :: this
     character(*), intent(in) :: value
-    code = record(this, 'K' // value)
-  end function map_key
+    character(:), allocatable, intent(out) :: message
+    call record(this, 'K' // value, message)
+  end subroutine map_key
 
-  integer function string_value (this, value) result(code)
+  subroutine string_value (this, value, message)
     class(recorder) :: this
     character(*), intent(in) :: value
-    code = record(this, 'S' // value)
-  end function string_value
+    character(:), allocatable, intent(out) :: message
+    call record(this, 'S' // value, message)
+  end subroutine string_value
 
 end module parser_test_callbacks
 
@@ -404,16 +415,19 @@ contains
 
   subroutine status_tests ()
     integer, parameter :: consumed(*) = [1, 2, 5, 8, 9, 14, 15]
+    integer, parameter :: starts(*) = [1, 2, 3, 7, 9, 11, 15]
     integer :: i
 
     call reject_uninitialized()
     call report_case('lifecycle / parse before initialization')
     do i = 1, size(consumed)
-      call cancel_at_event(i, consumed(i))
+      call cancel_at_event(i, consumed(i), starts(i))
       call report_case('lifecycle / cancel at callback ' // decimal(i))
     end do
     call cancel_at_completion()
     call report_case('lifecycle / cancel during completion')
+    call cancel_without_explanation()
+    call report_case('lifecycle / blank cancellation message and parser reset')
     call unset_comments()
     call report_case('options / configure after an empty buffer and unset comments')
     call unsupported_option()
@@ -430,14 +444,17 @@ contains
 
     call parser%parse('', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Uninitialized parser accepted input')) return
+    if (.not. check(fyajl_get_error(parser) == 'Parser error: Initialize the parser before supplying input.', &
+        fyajl_get_error(parser))) return
   end subroutine reject_uninitialized
 
-  subroutine cancel_at_event (event, consumed)
-    integer, intent(in) :: event, consumed
+  subroutine cancel_at_event (event, consumed, start)
+    integer, intent(in) :: event, consumed, start
     type(fyajl_parser) :: parser
     type(fyajl_status) :: stat
     type(recorder), target :: callbacks
     character(*), parameter :: input = '[{"x":42},null]'
+    character(:), allocatable :: location, message
 
     callbacks%trace = ''
     callbacks%stop_at = event
@@ -452,7 +469,11 @@ contains
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED .and. callbacks%events == event, &
         'Canceled parser resumed')) return
     if (.not. check(parser%bytes_consumed() == 0, 'Canceled parser consumed bytes')) return
-    if (.not. check(index(fyajl_get_error(parser), 'Client canceled') == 1, 'Missing cancellation diagnostic')) return
+    location = decimal(start)
+    message = fyajl_get_error(parser)
+    if (.not. check(message == 'Validation error (line 1, byte column ' // location // ', byte ' // location // ')' &
+        // lf // input // lf // repeat(' ', start - 1) // '^ ' // trim(callbacks%rejection), message)) return
+    if (.not. check(fyajl_get_error(parser, .false.) == callbacks%rejection, 'Incorrect brief cancellation message')) return
   end subroutine cancel_at_event
 
   subroutine cancel_at_completion ()
@@ -469,7 +490,29 @@ contains
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED .and. callbacks%events == 1, &
         'Cancellation at completion')) return
     if (.not. check(parser%bytes_consumed() == 2, 'Completion changed parse byte count')) return
+    if (.not. check(fyajl_get_error(parser) == 'Validation error (line 1, byte column 1, byte 1)' // lf // &
+        '42' // lf // '^ ' // trim(callbacks%rejection), fyajl_get_error(parser))) return
   end subroutine cancel_at_completion
+
+  subroutine cancel_without_explanation ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    callbacks%stop_at = 1
+    callbacks%rejection = ''
+    call parser%init(callbacks)
+    call parser%parse('{}', stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Blank callback message did not cancel parsing')) return
+    if (.not. check(fyajl_get_error(parser, .false.) == 'Client canceled parsing.', fyajl_get_error(parser))) return
+    call parser%init(callbacks)
+    if (.not. check(fyajl_get_error(parser) == '', 'Parser initialization retained an old diagnostic')) return
+    call parser%parse('{}', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+  end subroutine cancel_without_explanation
 
   subroutine unset_comments ()
     type(fyajl_parser) :: parser
@@ -497,7 +540,7 @@ contains
     call parser%init(callbacks)
     call parser%set_option(-1, stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unsupported option was accepted')) return
-    if (.not. check(index(fyajl_get_error(parser), 'Unsupported') == 1, 'Unsupported option diagnostic missing')) return
+    if (.not. check(fyajl_get_error(parser) == 'Parser error: Unsupported parser option.', fyajl_get_error(parser))) return
     call parser%init(callbacks)
     call parser%set_option(-1)
     call parser%parse('[]', stat)
@@ -776,8 +819,18 @@ contains
     call report_case('diagnostics / malformed Unicode escape across buffers')
     call diagnostic_utf8()
     call report_case('diagnostics / invalid UTF-8 continuation across buffers')
+    call diagnostic_utf8_width()
+    call report_case('diagnostics / display width of accents across buffers')
+    call diagnostic_utf8_clip_left()
+    call report_case('diagnostics / left clipping preserves whole accented letters')
+    call diagnostic_utf8_clip_right()
+    call report_case('diagnostics / right clipping preserves whole accented letters')
     call diagnostic_history()
-    call report_case('diagnostics / excerpt when a token start is too old')
+    call report_case('diagnostics / token start retained for parser errors')
+    call diagnostic_split_rejection()
+    call report_case('diagnostics / validation error across chunks')
+    call diagnostic_long_rejection()
+    call report_case('diagnostics / token start retained and left context shortened')
   end subroutine diagnostic_tests
 
   subroutine diagnostic_crlf ()
@@ -798,8 +851,6 @@ contains
     if (.not. check(index(message, '(line 2, byte column 12, byte 15)') > 0, message)) return
     if (.not. check(index(message, lf // bs // 't"a":[1,2, foo, 3]}' // lf // repeat(' ', 12) // '^') > 0, message)) return
     if (.not. check(index(fyajl_get_error(parser, .false.), lf) == 0, 'Brief diagnostic showed an excerpt')) return
-    if (.not. check(fyajl_get_error(parser, .true., ['x']) == message, &
-        'Legacy diagnostic buffer changed retained context')) return
   end subroutine diagnostic_crlf
 
   subroutine diagnostic_eof ()
@@ -815,8 +866,8 @@ contains
     call parser%complete_parse(stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Truncated array accepted')) return
     message = fyajl_get_error(parser)
-    if (.not. check(index(message, &
-        'end of input') > 0 .and. index(message, lf // '[1,' // lf // '   ^') > 0, message)) return
+    if (.not. check(message == 'JSON syntax error (line 1, byte column 4, byte 4)' // lf // '[1,' // lf // &
+        '   ^ End of input. Expected a JSON value.', message)) return
   end subroutine diagnostic_eof
 
   subroutine diagnostic_grammar ()
@@ -830,7 +881,8 @@ contains
     call parser%parse('[1,]', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Trailing comma accepted by default')) return
     message = fyajl_get_error(parser)
-    if (.not. check(index(message, lf // '[1,]' // lf // '   ^') > 0, message)) return
+    if (.not. check(message == 'JSON syntax error (line 1, byte column 4, byte 4)' // lf // '[1,]' // lf // &
+        '   ^ Expected a JSON value.', message)) return
   end subroutine diagnostic_grammar
 
   subroutine diagnostic_control ()
@@ -877,10 +929,71 @@ contains
     call parser%parse(char(159) // char(191) // '"', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Overlong UTF-8 accepted across buffers')) return
     message = fyajl_get_error(parser)
-    if (.not. check(index(message, &
-        'UTF-8 continuation byte') > 0 .and. index(message, ', byte 3)') > 0, message)) return
+    if (.not. check(message == 'JSON syntax error (line 1, byte column 3, byte 3)' // lf // &
+        '"' // bs // 'xE0' // bs // 'x9F' // bs // 'xBF"' // lf // &
+        '     ^ Invalid UTF-8 continuation byte in JSON string.', message)) return
     if (.not. check(parser%bytes_consumed() == 0, 'Consumed an invalid UTF-8 continuation byte')) return
   end subroutine diagnostic_utf8
+
+  subroutine diagnostic_utf8_width ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(*), parameter :: first = '["' // achar(195) // achar(169) // '","e' // achar(204)
+    character(*), parameter :: second = achar(129) // '",0]'
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    callbacks%stop_at = 4
+    call parser%init(callbacks)
+    call parser%parse(first, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse(second, stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Number callback did not cancel parsing')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(message == 'Validation error (line 1, byte column 13, byte 13)' // lf // first // second // &
+        lf // repeat(' ', 9) // '^ ' // trim(callbacks%rejection), message)) return
+  end subroutine diagnostic_utf8_width
+
+  subroutine diagnostic_utf8_clip_left ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(*), parameter :: source_tail = repeat('x', 30) // '",]'
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('["e' // achar(204) // achar(129) // source_tail, stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Trailing comma accepted by default')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(message == 'JSON syntax error (line 1, byte column 38, byte 38)' // lf // '...' // source_tail // &
+        lf // repeat(' ', 35) // '^ Expected a JSON value.', message)) return
+  end subroutine diagnostic_utf8_clip_left
+
+  subroutine diagnostic_utf8_clip_right ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(*), parameter :: prefix = '"' // repeat('x', 62)
+    character(3), parameter :: accents(*) = [character(3) :: achar(195) // achar(169), 'e' // achar(204) // achar(129)]
+    character(:), allocatable :: message
+    integer :: i
+
+    do i = 1, size(accents)
+      callbacks%trace = ''
+      callbacks%events = 0
+      callbacks%stop_at = 1
+      call parser%init(callbacks)
+      call parser%parse(prefix // trim(accents(i)) // repeat('x', 128), stat)
+      if (.not. check_ok(parser, stat)) return
+      call parser%parse('"', stat)
+      if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Long token was accepted')) return
+      message = fyajl_get_error(parser)
+      if (.not. check(message == 'Validation error (line 1, byte column 1, byte 1)' // lf // prefix // '...' // &
+          lf // '^ ' // trim(callbacks%rejection), message)) return
+    end do
+  end subroutine diagnostic_utf8_clip_right
 
   subroutine diagnostic_history ()
     type(fyajl_parser) :: parser
@@ -895,9 +1008,49 @@ contains
     call parser%complete_parse(stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Long overflowing integer accepted')) return
     message = fyajl_get_error(parser)
-    if (.not. check(index(message, '(line 1, byte column 2049, byte 2049)') > 0, message)) return
-    if (.not. check(index(message, lf // '...' // repeat('9', 64) // lf // repeat(' ', 67) // '^') > 0, message)) return
+    if (.not. check(message == 'Parser error (line 1, byte column 1, byte 1)' // lf // repeat('9', 64) // '...' // &
+        lf // '^ Integer outside signed 64-bit range.', message)) return
+    if (.not. check(callbacks%events == 0, 'Out-of-range number reached a callback')) return
   end subroutine diagnostic_history
+
+  subroutine diagnostic_split_rejection ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    callbacks%stop_at = 3
+    callbacks%rejection = 'max_steps must' // lf // 'be positive'
+    call parser%init(callbacks)
+    call parser%parse('{"max_steps": -', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse(['1', '}'], stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Split token was accepted')) return
+    if (.not. check(parser%bytes_consumed() == 1, 'Cancellation consumed the number delimiter')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(message == 'Validation error (line 1, byte column 15, byte 15)' // lf // '{"max_steps": -1}' // &
+        lf // repeat(' ', 14) // '^ max_steps must be positive', message)) return
+  end subroutine diagnostic_split_rejection
+
+  subroutine diagnostic_long_rejection ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    callbacks%stop_at = 1
+    call parser%init(callbacks)
+    call parser%parse(repeat(tab, 25) // '"' // repeat('x', 256), stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('"', stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Long token was accepted')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(message == 'Validation error (line 1, byte column 26, byte 26)' // lf // &
+        '...' // repeat(bs // 't', 16) // '"' // repeat('x', 63) // '...' // lf // &
+        repeat(' ', 35) // '^ ' // trim(callbacks%rejection), message)) return
+  end subroutine diagnostic_long_rejection
 
   subroutine buffer_and_depth_tests ()
 

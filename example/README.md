@@ -66,9 +66,9 @@ Delete the colon after `"max_steps"`. The parser points to `100`,
 where it expected a colon.
 
 ```text
-Expected ":" after the object key. (line 2, byte column 15, byte 17)
+JSON syntax error (line 2, byte column 15, byte 17)
   "max_steps" 100,
-              ^
+              ^ Expected ":" after the object key.
 ```
 
 ### Configuration error
@@ -78,10 +78,9 @@ The integer callback rejects the value as soon as it receives it and
 supplies the reason for cancellation.
 
 ```text
-Client canceled parsing. (line 2, byte column 16, byte 18)
+Validation error (line 2, byte column 16, byte 18)
   "max_steps": 0,
-               ^
-max_steps must be positive
+               ^ max_steps must be positive
 ```
 
 ## Shared file reader

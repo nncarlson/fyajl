@@ -2,7 +2,7 @@
 !! Shared callbacks and file input for the configuration examples.
 !! READ_CONFIG fills chunks with one-character reads so a read that
 !! encounters EOF leaves the earlier bytes available to the parser.
-!! It reports parser diagnostics and any reason supplied by a callback.
+!! It prints the parser diagnostic for syntax errors and callback rejections.
 !!
 !! SPDX-License-Identifier: MIT
 !!
@@ -17,9 +17,7 @@ module config_example
 
   ! Each example overrides the callbacks for the events its grammar allows.
   type, extends(fyajl_callbacks) :: example_callbacks
-    character(:), allocatable :: message
   contains
-    procedure :: reject  ! convenience function for the examples
     ! The required callbacks below reject every parsing event by default.
     procedure :: start_map => unexpected_object
     procedure :: end_map => unexpected_object
@@ -35,57 +33,58 @@ module config_example
 
 contains
 
-  integer function reject(this, message) result(code)
+  subroutine unexpected_object(this, message)
     class(example_callbacks) :: this
-    character(*), intent(in) :: message
-    this%message = message
-    code = FYAJL_TERMINATE_PARSING
-  end function reject
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected object'
+  end subroutine unexpected_object
 
-  integer function unexpected_object(this) result(code)
+  subroutine unexpected_array(this, message)
     class(example_callbacks) :: this
-    code = this%reject('unexpected object')
-  end function unexpected_object
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected array'
+  end subroutine unexpected_array
 
-  integer function unexpected_array(this) result(code)
-    class(example_callbacks) :: this
-    code = this%reject('unexpected array')
-  end function unexpected_array
-
-  integer function unexpected_key(this, value) result(code)
+  subroutine unexpected_key(this, value, message)
     class(example_callbacks) :: this
     character(*), intent(in) :: value
-    code = this%reject('unexpected key "' // value // '"')
-  end function unexpected_key
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected key'
+  end subroutine unexpected_key
 
-  integer function unexpected_null(this) result(code)
+  subroutine unexpected_null(this, message)
     class(example_callbacks) :: this
-    code = this%reject('unexpected null value')
-  end function unexpected_null
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected null value'
+  end subroutine unexpected_null
 
-  integer function unexpected_logical(this, value) result(code)
+  subroutine unexpected_logical(this, value, message)
     class(example_callbacks) :: this
     logical, intent(in) :: value
-    code = this%reject('unexpected logical value')
-  end function unexpected_logical
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected logical value'
+  end subroutine unexpected_logical
 
-  integer function unexpected_integer(this, value) result(code)
+  subroutine unexpected_integer(this, value, message)
     class(example_callbacks) :: this
     integer(FYAJL_INTEGER_KIND), intent(in) :: value
-    code = this%reject('unexpected integer')
-  end function unexpected_integer
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected integer'
+  end subroutine unexpected_integer
 
-  integer function unexpected_real(this, value) result(code)
+  subroutine unexpected_real(this, value, message)
     class(example_callbacks) :: this
     real(FYAJL_REAL_KIND), intent(in) :: value
-    code = this%reject('unexpected real number')
-  end function unexpected_real
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected real number'
+  end subroutine unexpected_real
 
-  integer function unexpected_string(this, value) result(code)
+  subroutine unexpected_string(this, value, message)
     class(example_callbacks) :: this
     character(*), intent(in) :: value
-    code = this%reject('unexpected string')
-  end function unexpected_string
+    character(:), allocatable, intent(out) :: message
+    message = 'unexpected string'
+  end subroutine unexpected_string
 
   subroutine read_config(program_name, callbacks)
 
@@ -140,7 +139,6 @@ contains
 
     if (stat /= FYAJL_STATUS_OK) then
       write(error_unit, '(a)') fyajl_get_error(parser)
-      if (allocated(callbacks%message)) write(error_unit, '(a)') callbacks%message
       stop 1
     end if
 

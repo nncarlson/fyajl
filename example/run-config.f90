@@ -11,7 +11,7 @@
 module run_config_reader
 
   use config_example, only: example_callbacks
-  use yajl_fort, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND, FYAJL_CONTINUE_PARSING
+  use yajl_fort, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND
   implicit none
   private
 
@@ -40,29 +40,30 @@ module run_config_reader
 
 contains
 
-  integer function start_map(this) result(code)
+  subroutine start_map(this, message)
     class(run_config_callbacks) :: this
+    character(:), allocatable, intent(out) :: message
     if (this%in_object) then
-      code = this%reject('run config fields must be scalar values')
+      message = 'run config fields must be scalar values'
       return
     end if
     this%in_object = .true.
-    code = FYAJL_CONTINUE_PARSING
-  end function start_map
+  end subroutine start_map
 
-  integer function end_map(this) result(code)
+  subroutine end_map(this, message)
     class(run_config_callbacks) :: this
+    character(:), allocatable, intent(out) :: message
     if (.not.all(this%seen)) then
-      code = this%reject('run config requires max_steps, tolerance, and verbose')
+      message = 'run config requires max_steps, tolerance, and verbose'
       return
     end if
     this%in_object = .false.
-    code = FYAJL_CONTINUE_PARSING
-  end function end_map
+  end subroutine end_map
 
-  integer function map_key(this, value) result(code)
+  subroutine map_key(this, value, message)
     class(run_config_callbacks) :: this
     character(*), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     this%key = 0
     select case (value)
     case ('max_steps')
@@ -73,60 +74,59 @@ contains
       this%key = verbose_key
     end select
     if (this%key == 0) then
-      code = this%reject('unknown run config field "' // value // '"')
+      message = 'unknown run config field'
       return
     end if
     if (this%seen(this%key)) then
-      code = this%reject('duplicate run config field "' // value // '"')
+      message = 'duplicate run config field'
       return
     end if
     this%seen(this%key) = .true.
-    code = FYAJL_CONTINUE_PARSING
-  end function map_key
+  end subroutine map_key
 
-  integer function integer_value(this, value) result(code)
+  subroutine integer_value(this, value, message)
     class(run_config_callbacks) :: this
     integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     select case (this%key)
     case (steps_key)
       if (value <= 0) then
-        code = this%reject('max_steps must be positive')
+        message = 'max_steps must be positive'
         return
       end if
       this%config%max_steps = value
-      code = FYAJL_CONTINUE_PARSING
     case (tolerance_key)
-      code = this%double_value(real(value, FYAJL_REAL_KIND))
+      call this%double_value(real(value, FYAJL_REAL_KIND), message)
     case default
-      code = this%reject('an integer is only valid for max_steps or tolerance')
+      message = 'an integer is only valid for max_steps or tolerance'
     end select
-  end function integer_value
+  end subroutine integer_value
 
-  integer function double_value(this, value) result(code)
+  subroutine double_value(this, value, message)
     class(run_config_callbacks) :: this
     real(FYAJL_REAL_KIND), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     if (this%key /= tolerance_key) then
-      code = this%reject('a real number is only valid for tolerance')
+      message = 'a real number is only valid for tolerance'
       return
     end if
     if (value <= 0) then
-      code = this%reject('tolerance must be positive')
+      message = 'tolerance must be positive'
       return
     end if
     this%config%tolerance = value
-    code = FYAJL_CONTINUE_PARSING
-  end function double_value
+  end subroutine double_value
 
-  integer function logical_value(this, value) result(code)
+  subroutine logical_value(this, value, message)
     class(run_config_callbacks) :: this
     logical, intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     if (this%key /= verbose_key) then
-      code = this%reject('a logical value is only valid for verbose')
+      message = 'a logical value is only valid for verbose'
       return
     end if
     this%config%verbose = value
-    code = FYAJL_CONTINUE_PARSING
-  end function logical_value
+  end subroutine logical_value
 
 end module run_config_reader
 

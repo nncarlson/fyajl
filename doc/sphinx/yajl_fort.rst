@@ -20,9 +20,6 @@ Derived types
 Functions
   ``fyajl_get_error``, ``fyajl_status_to_string``, ``fyajl_get_version``
 Parameters
-  * callback return:
-    ``FYAJL_CONTINUE_PARSING``,
-    ``FYAJL_TERMINATE_PARSING``
   * kind:
     ``FYAJL_INTEGER_KIND``,
     ``FYAJL_REAL_KIND``
@@ -40,8 +37,8 @@ Parameters
     ``FYAJL_ALLOW_TRAILING_COMMAS``,
     ``FYAJL_ALLOW_LEADING_DECIMAL_POINT``
 
-Parser callback functions
-=========================
+Parser callbacks
+================
 JSON overview
 -------------
 The JSON data language is quite simple.  It is built on two basic data
@@ -84,29 +81,49 @@ application-defined context between events.
    end type fyajl_callbacks
 
 Application code extends this type, adding the desired context data
-components and providing concrete implementations of the callback functions.
-The required interfaces for the deferred type bound callback functions are:
+components and implementing the deferred callback subroutines. Each
+subroutine takes a final ``message`` argument.
 
 .. code-block:: fortran
 
-   integer function cb_no_args(this)
+   subroutine cb_no_args(this, message)
      class(fyajl_callbacks) :: this
-   integer function cb_integer(this, value)
+     character(:), allocatable, intent(out) :: message
+   end subroutine
+
+   subroutine cb_integer(this, value, message)
      class(fyajl_callbacks) :: this
      integer(FYAJL_INTEGER_KIND), intent(in) :: value
-   integer function cb_double(this, value)
+     character(:), allocatable, intent(out) :: message
+   end subroutine
+
+   subroutine cb_double(this, value, message)
      class(fyajl_callbacks) :: this
      real(FYAJL_REAL_KIND), intent(in) :: value
-   integer function cb_logical(this, value)
+     character(:), allocatable, intent(out) :: message
+   end subroutine
+
+   subroutine cb_logical(this, value, message)
      class(fyajl_callbacks) :: this
      logical, intent(in) :: value
-   integer function cb_string(this, value)
+     character(:), allocatable, intent(out) :: message
+   end subroutine
+
+   subroutine cb_string(this, value, message)
      class(fyajl_callbacks) :: this
      character(*), intent(in) :: value
+     character(:), allocatable, intent(out) :: message
+   end subroutine
 
-Callbacks return ``FYAJL_CONTINUE_PARSING`` or ``FYAJL_TERMINATE_PARSING``.
-Termination stops parsing immediately with ``FYAJL_STATUS_CLIENT_CANCELED``.
-Applications may store their own explanation in the callback object.
+Leave ``message`` unallocated to continue parsing. To reject a token,
+assign a short explanation such as ``message = 'max_steps must be positive'``.
+An allocated message stops parsing immediately with
+``FYAJL_STATUS_CLIENT_CANCELED``. A blank message uses the generic explanation
+``Client canceled parsing.``. The parser replaces ASCII control characters
+in the message with spaces so the explanation stays on one line.
+
+To migrate from fYAJL 1.x, replace each integer-returning callback with a
+subroutine and replace the terminate return value with a message assignment.
 Already delivered events remain in effect. ``FYAJL_INTEGER_KIND`` and
 ``FYAJL_REAL_KIND`` are ``int64`` and ``real64`` from ``iso_fortran_env``.
 
@@ -194,15 +211,29 @@ compared with ``==`` and ``/=``.
 ``FYAJL_STATUS_ERROR``
   The parser encountered an error.
 ``FYAJL_STATUS_CLIENT_CANCELED``
-  A callback returned ``FYAJL_TERMINATE_PARSING``.
+  A callback supplied an allocated message and stopped parsing.
 
 ``fyajl_status_to_string(stat)`` describes a status code. Use
-``fyajl_get_error(parser)`` for the parser's diagnostic. It includes a
-message, one-based byte, line and byte column, and a bounded excerpt with a
-caret. EOF errors mark the insertion position. Tabs and control bytes are
-shown as escapes. Non-ASCII display width may differ from the byte column.
-Pass ``verbose=.false.`` for just the message. The legacy third ``buffer``
-argument is optional because source context is retained by the parser.
+``fyajl_get_error(parser)`` for the diagnostic. It returns a single string
+suitable for the application to print. The first line identifies a
+``JSON syntax error``, ``Validation error`` from a callback, or ``Parser error``
+such as a numeric conversion or resource failure.
+
+When the error has a source location, the first line also gives the
+one-based line, byte column, and absolute byte. The next line shows a
+bounded excerpt, followed by a caret and a short explanation. An ellipsis
+marks omitted context. EOF errors mark the insertion position. Tabs,
+control bytes, and malformed UTF-8 bytes in the excerpt are shown as
+escapes. Clipping preserves complete UTF-8 characters. The caret counts
+each UTF-8 character as one column, with zero additional width for
+combining accents U+0300 through U+036F. This aligns ordinary Western
+text in a monospace display. Scripts and symbols with other display
+widths may render differently. API usage errors give the category and
+explanation on a single line.
+
+Pass ``verbose=.false.`` for just the explanation. When migrating from
+fYAJL 1.x, remove the third argument from calls to ``fyajl_get_error``.
+The parser retains the source context.
 
 Parsing options
 ---------------
