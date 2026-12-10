@@ -1,0 +1,30 @@
+name = "fyajl"
+version = "VERSION"
+license = "MIT"
+description = "A pure Fortran SAX-style JSON parser inspired by YAJL"
+
+[build]
+auto-tests = false
+
+[install]
+library = true
+
+[[test]]
+name = "native-parser"
+source-dir = "test"
+main = "native-parser.f90"
+
+[[example]]
+name = "run-config"
+source-dir = "example"
+main = "run-config.f90"
+
+[[example]]
+name = "grid-config"
+source-dir = "example"
+main = "grid-config.f90"
+
+[[example]]
+name = "probe-config"
+source-dir = "example"
+main = "probe-config.f90"

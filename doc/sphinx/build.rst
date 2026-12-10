@@ -1,0 +1,137 @@
+Installation guide
+==================
+
+Prerequisites
+-------------
+
+Use a Fortran 2018 compiler. The CMake build requires CMake 3.20.2 or newer.
+
+Tested compilers include GNU Fortran, NAG, Intel ifx, and LLVM Flang.
+
+Getting the source
+------------------
+
+Download a release tarball
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Download the prepared ``fyajl-<version>.tar.gz`` archive for the version you
+want to build from the `fYAJL Releases page
+<https://github.com/nncarlson/fyajl/releases>`_. For example, unpack the
+1.0 archive as follows.
+
+.. code-block:: sh
+
+   tar -xzf fyajl-1.0.tar.gz
+   cd fyajl-1.0
+
+Clone the repository
+~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: sh
+
+   git clone https://github.com/nncarlson/fyajl
+   cd fyajl
+
+The default branch contains the development sources. To build from a
+release tag, check out that tag before configuring.
+
+Build, test, and install with CMake
+-----------------------------------
+
+Set ``FC`` before the first configuration to select a Fortran compiler.
+Replace ``/path/to/install`` with your installation prefix, then configure,
+build, test, and install from the fYAJL source directory.
+
+.. code-block:: sh
+
+   cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/path/to/install
+   cmake --build build
+   ctest --test-dir build --output-on-failure
+   cmake --install build
+
+CMake defaults to a ``Release`` build. Set ``CMAKE_BUILD_TYPE=Debug`` for
+a debug build or ``CMAKE_Fortran_FLAGS`` for additional compiler flags.
+``BUILD_TESTS`` and ``BUILD_SHARED_LIBS`` are enabled by default.
+
+Using fYAJL in your CMake project
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The installation includes the library, the Fortran module file, and the
+CMake package configuration. Use a Fortran compiler compatible with the
+installed :ref:`yajl_fort <yajl_fort>` module file. In your application's
+``CMakeLists.txt``, enable Fortran and link to the imported target.
+
+.. code-block:: cmake
+
+   cmake_minimum_required(VERSION 3.20.2)
+   project(my_app LANGUAGES Fortran)
+
+   find_package(fYAJL CONFIG REQUIRED)
+   add_executable(my_app my_app.f90)
+   target_link_libraries(my_app PRIVATE fYAJL::fyajl)
+
+From the application source directory, configure with the fYAJL
+installation prefix and build.
+
+.. code-block:: sh
+
+   cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/install
+   cmake --build build
+
+A version request such as ``find_package(fYAJL 1.0 CONFIG REQUIRED)``
+accepts a compatible release in the 1.x series.
+
+Fortran Package Manager
+-----------------------
+
+If you use fpm, build and test from the fYAJL source directory.
+
+.. code-block:: sh
+
+   fpm build
+   fpm test
+
+.. _copy-the-source:
+
+Copy the source into your project
+---------------------------------
+
+If you want to build the parser as part of your application, copy
+``src/yajl_fort.F90`` and ``LICENSE`` from the prepared release archive into
+your project. Add ``yajl_fort.F90`` to your application's Fortran sources
+and import the ``yajl_fort`` module where you use the parser.
+
+The top-level ``CMakeLists.txt`` shows any compiler-specific options used
+by the CMake build.
+
+.. _configuration-examples:
+
+Running the examples
+--------------------
+
+Each example reads a JSON file into a Fortran derived type. The callbacks
+validate the application data as the parser delivers it.
+
+* ``run-config`` reads scalar run settings and rejects values such as a
+  nonpositive ``max_steps``.
+* ``grid-config`` fills a two-element cell array and rejects a third dimension
+  as soon as it arrives.
+* ``probe-config`` reads a list of named probes and detects duplicate names
+  while reading each probe.
+
+The default CMake build includes all three examples and copies each
+sample input beside its executable. From the source directory, go to
+``build/example`` and run the examples there.
+
+.. code-block:: sh
+
+  cd build/example
+  ./run-config run-config.json
+  ./grid-config grid-config.json
+  ./probe-config probe-config.json
+
+If you use fpm, build and run each example with its input file::
+
+  fpm run --example run-config -- example/run-config.json
+  fpm run --example grid-config -- example/grid-config.json
+  fpm run --example probe-config -- example/probe-config.json

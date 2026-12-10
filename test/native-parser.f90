@@ -1,0 +1,1038 @@
+module parser_test_callbacks
+  use yajl_fort
+  implicit none
+
+  type, extends(fyajl_callbacks) :: recorder
+    character(:), allocatable :: trace
+    integer :: events = 0, stop_at = -1
+    logical :: keep_trace = .true.
+  contains
+    procedure :: start_map, end_map, map_key, null_value, logical_value
+    procedure :: integer_value, double_value, string_value, start_array, end_array
+  end type recorder
+
+contains
+
+  integer function record (this, event) result(code)
+    class(recorder), intent(inout) :: this
+    character(*), intent(in) :: event
+
+    this%events = this%events + 1
+    if (this%keep_trace) this%trace = this%trace // event // '|'
+    code = FYAJL_CONTINUE_PARSING
+    if (this%events == this%stop_at) code = FYAJL_TERMINATE_PARSING
+  end function record
+
+  integer function start_map (this) result(code)
+    class(recorder) :: this
+    code = record(this, '{')
+  end function start_map
+
+  integer function end_map (this) result(code)
+    class(recorder) :: this
+    code = record(this, '}')
+  end function end_map
+
+  integer function start_array (this) result(code)
+    class(recorder) :: this
+    code = record(this, '[')
+  end function start_array
+
+  integer function end_array (this) result(code)
+    class(recorder) :: this
+    code = record(this, ']')
+  end function end_array
+
+  integer function null_value (this) result(code)
+    class(recorder) :: this
+    code = record(this, 'null')
+  end function null_value
+
+  integer function logical_value (this, value) result(code)
+    class(recorder) :: this
+    logical, intent(in) :: value
+
+    if (value) then
+      code = record(this, 'true')
+    else
+      code = record(this, 'false')
+    end if
+  end function logical_value
+
+  integer function integer_value (this, value) result(code)
+    class(recorder) :: this
+    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    character(24) :: number
+
+    if (this%keep_trace) then
+      write(number, '(i0)') value
+      code = record(this, 'I' // trim(number))
+    else
+      code = record(this, '')
+    end if
+  end function integer_value
+
+  integer function double_value (this, value) result(code)
+    class(recorder) :: this
+    real(FYAJL_REAL_KIND), intent(in) :: value
+    code = record(this, real_event(value))
+  end function double_value
+
+  function real_event (value) result(event)
+    real(FYAJL_REAL_KIND), intent(in) :: value
+    character(17) :: event
+
+    write(event, '("R",z16.16)') transfer(value, 0_FYAJL_INTEGER_KIND)
+  end function real_event
+
+  integer function map_key (this, value) result(code)
+    class(recorder) :: this
+    character(*), intent(in) :: value
+    code = record(this, 'K' // value)
+  end function map_key
+
+  integer function string_value (this, value) result(code)
+    class(recorder) :: this
+    character(*), intent(in) :: value
+    code = record(this, 'S' // value)
+  end function string_value
+
+end module parser_test_callbacks
+
+program native_parser_test
+  use, intrinsic :: iso_fortran_env, only: output_unit
+  use yajl_fort
+  use parser_test_callbacks, only: recorder, real_event
+  implicit none
+
+  character, parameter :: lf = achar(10), cr = achar(13), tab = achar(9), bs = achar(92)
+  integer, parameter :: comments = FYAJL_ALLOW_COMMENTS, bang = FYAJL_ALLOW_BANG_COMMENTS, &
+      trailing = FYAJL_ALLOW_TRAILING_COMMAS, point = FYAJL_ALLOW_LEADING_DECIMAL_POINT
+  integer, parameter :: garbage = FYAJL_ALLOW_TRAILING_GARBAGE, multiple = FYAJL_ALLOW_MULTIPLE_DOCUMENTS, &
+      partial = FYAJL_ALLOW_PARTIAL_DOCUMENT
+  character(:), allocatable :: case_detail
+  logical :: case_skipped = .false.
+  integer :: passed = 0, failed = 0, skipped = 0
+  character(32) :: stream_argument
+  integer :: blocks
+
+  if (command_argument_count() > 0) then
+    call get_command_argument(1, stream_argument)
+    read(stream_argument, *) blocks
+  else
+    call partition_tests()
+    call status_tests()
+    call trailing_garbage_tests()
+    call document_option_tests()
+    call unicode_tests()
+    call diagnostic_tests()
+    call buffer_and_depth_tests()
+    call restore_ieee_state()
+    call report_case('numbers / restore IEEE inexact state')
+    blocks = 2000
+  end if
+  call stream_test(blocks)
+  call report_case('streaming / large stream')
+
+  write(output_unit, '(i0,a,i0,a,i0,a)') passed, ' passed, ', failed, ' failed, ', skipped, ' skipped'
+  flush(output_unit)
+  if (failed /= 0) stop 1
+
+contains
+
+  subroutine report_case (name)
+    character(*), intent(in) :: name
+
+    if (case_skipped) then
+      write(output_unit, '(2a)') 'SKIP  ', name
+      skipped = skipped + 1
+    else if (allocated(case_detail)) then
+      write(output_unit, '(2a)') 'FAIL  ', name
+      failed = failed + 1
+    else
+      write(output_unit, '(2a)') 'PASS  ', name
+      passed = passed + 1
+    end if
+    if (allocated(case_detail)) then
+      write(output_unit, '(2a)') '      ', case_detail
+      deallocate(case_detail)
+    end if
+    case_skipped = .false.
+  end subroutine report_case
+
+  logical function check (condition, message)
+    logical, intent(in) :: condition
+    character(*), intent(in) :: message
+
+    check = condition
+    if (.not. condition) case_detail = message
+  end function check
+
+  logical function check_ok (parser, stat)
+    type(fyajl_parser), intent(in) :: parser
+    type(fyajl_status), intent(in) :: stat
+
+    check_ok = stat == FYAJL_STATUS_OK
+    if (.not. check_ok) case_detail = fyajl_get_error(parser)
+  end function check_ok
+
+  subroutine skip_case (reason)
+    character(*), intent(in) :: reason
+
+    case_skipped = .true.
+    case_detail = reason
+  end subroutine skip_case
+
+  function decimal (value) result(string)
+    integer, intent(in) :: value
+    character(:), allocatable :: string
+    character(32) :: buffer
+
+    write(buffer, '(i0)') value
+    string = trim(buffer)
+  end function decimal
+
+  ! Show control and non-ASCII bytes without sending them to the terminal.
+  function show_bytes (input) result(string)
+    character(*), intent(in) :: input
+    character(:), allocatable :: string
+    character(4*len(input)+2) :: buffer
+    integer :: byte, i, pos
+
+    buffer(1:1) = '"'
+    pos = 2
+    do i = 1, len(input)
+      byte = iachar(input(i:i))
+      select case (byte)
+      case (34, 92)
+        buffer(pos:pos+1) = bs // input(i:i)
+        pos = pos + 2
+      case (32:33, 35:91, 93:126)
+        buffer(pos:pos) = input(i:i)
+        pos = pos + 1
+      case default
+        write(buffer(pos:pos+3), '(a,z2.2)') bs // 'x', byte
+        pos = pos + 4
+      end select
+    end do
+    string = buffer(:pos-1) // '"'
+  end function show_bytes
+
+  subroutine partition_tests ()
+    character(*), parameter :: quoted = '"' // bs // '"' // bs // bs // bs // '/' // &
+        bs // 'b' // bs // 'f' // bs // 'n' // bs // 'r' // bs // 't' // '  "'
+    character(*), parameter :: decoded = '"' // bs // '/' // achar(8) // achar(12) // lf // cr // tab // '  '
+    character(16), parameter :: malformed(*) = [character(16) :: &
+        '', 'nul', 'nullx', 'trUe', 'false true', '[]0', '[}', '[,]', '[1,]', '[1,,2]', &
+        '[1 2]', '[1:', '[1', '{"a"}', '{"a":}', '{"a":1,}', '{"a":1', '{a:1}', &
+        '+1', '01', '-01', '0x1', '5.', '1e', '1e+-2', '1D0', '1_8', 'NaN', 'Infinity', &
+        '.5', '-.5', '.', '-.', '/*x*/1', '1//x', '1!x']
+
+    call verify_partitions('grammar / nested objects and arrays, escapes, and all callback types', &
+        '{"a": [0,-1,3.5,1e2,true,false,null,{},[],""],"a":' // quoted // &
+        '," ": "a  ","": "b"}', &
+        '{|Ka|[|I0|I-1|' // real_event(3.5_FYAJL_REAL_KIND) // '|' // real_event(100.0_FYAJL_REAL_KIND) // &
+        '|true|false|null|{|}|[|]|S|]|Ka|S' // decoded // '|K |Sa  |K|Sb|}|')
+    call verify_partitions('grammar / top-level integer', '42', 'I42|')
+    call verify_partitions('grammar / top-level null', 'null', 'null|')
+    call verify_partitions('grammar / top-level true', 'true', 'true|')
+    call verify_partitions('grammar / top-level false', 'false', 'false|')
+    call verify_partitions('grammar / top-level empty string', '""', 'S|')
+    call verify_partitions('numbers / real underflow to zero', '1e-999', real_event(0.0_FYAJL_REAL_KIND) // '|')
+    call verify_partitions('numbers / signed integer bounds', '[-9223372036854775808,9223372036854775807]', &
+        '[|I-9223372036854775808|I9223372036854775807|]|')
+    call verify_partitions('numbers / positive integer overflow', '9223372036854775808')
+    call verify_partitions('numbers / negative integer overflow', '-9223372036854775809')
+    call verify_partitions('numbers / real overflow', '1e999')
+    call verify_partitions('strings / invalid escape', '"' // bs // 'q"')
+    call verify_partitions('strings / unfinished escape', '"' // bs)
+    call verify_partitions('strings / unclosed string', '"open')
+    call verify_partitions('strings / unescaped zero', '"a' // achar(0) // '"')
+    call verify_partitions('strings / unescaped newline', '"a' // lf // '"')
+    call verify_partitions('grammar / two array elements', '[1,2]', '[|I1|I2|]|')
+    call verify_partitions('options / comment markers inside strings', &
+        '["//","/*","!"]', '[|S//|S/*|S!|]|', [comments, bang])
+    call verify_partitions('options / line and block comments, including CRLF and EOF', &
+        '// a' // cr // lf // '42 /* b **/ // EOF', 'I42|', [comments])
+    call verify_partitions('options / bang comments, including CR and EOF', &
+        '!start' // cr // 'true !EOF', 'true|', [bang])
+    call verify_partitions('options / comment does not replace a comma', '[1/* comment */ 2]', options=[comments])
+    call verify_partitions('options / comment does not join a split number', '[1/* comment */e2]', options=[comments])
+    call verify_partitions('options / comment does not join a split literal', '[tr/* comment */ue]', options=[comments])
+    call verify_partitions('options / unterminated block comment', '42/* unterminated *', options=[comments])
+    call verify_partitions('options / slash at end of input', '42/', options=[comments])
+    call verify_partitions('options / invalid slash comment opener', '42/ ', options=[comments])
+    call verify_partitions('options / slash comments do not enable bang comments', '42!x', options=[comments])
+    call verify_partitions('options / bang comments do not enable slash comments', '42//x', options=[bang])
+    call verify_partitions('options / trailing commas in arrays and objects', &
+        '[1,{"x":2,},]', '[|I1|{|Kx|I2|}|]|', [trailing])
+    call verify_partitions('options / trailing comma in an empty array', '[,]', options=[trailing])
+    call verify_partitions('options / two trailing commas', '[1,,]', options=[trailing])
+    call verify_partitions('options / trailing comma in an empty object', '{,}', options=[trailing])
+    call verify_partitions('options / trailing comma without an object value', '{"a":,}', options=[trailing])
+    call verify_partitions('options / leading decimal point with sign and exponent', &
+        '[.5,-.5,.5e-3]', '[|' // real_event(0.5_FYAJL_REAL_KIND) // '|' // &
+        real_event(-0.5_FYAJL_REAL_KIND) // '|' // real_event(0.0005_FYAJL_REAL_KIND) // '|]|', [point])
+    call verify_partitions('options / leading decimal point requires a digit', '.', options=[point])
+    call verify_partitions('options / signed leading decimal point requires a digit', '-.', options=[point])
+    call verify_partitions('options / leading decimal point option still rejects 5.', '5.', options=[point])
+    call verify_partitions('options / leading decimal point option still rejects +.5', '+.5', options=[point])
+    call verify_partitions('options / comments, leading decimal point, and trailing comma together', &
+        '[/*start*/ .5, !last' // cr // lf // '] // EOF', &
+        '[|' // real_event(0.5_FYAJL_REAL_KIND) // '|]|', [comments, bang, trailing, point])
+    block
+      integer :: i
+      do i = 1, size(malformed)
+        call verify_partitions('grammar / reject ' // show_bytes(trim(malformed(i))), trim(malformed(i)))
+      end do
+    end block
+  end subroutine partition_tests
+
+  subroutine verify_partitions (name, input, expected, options)
+    character(*), intent(in) :: name, input
+    character(*), intent(in), optional :: expected
+    integer, intent(in), optional :: options(:)
+
+    call check_partitions(input, expected, options)
+    call report_case(name)
+  end subroutine verify_partitions
+
+  subroutine check_partitions (input, expected, options)
+    character(*), intent(in) :: input
+    character(*), intent(in), optional :: expected
+    integer, intent(in), optional :: options(:)
+    character(:), allocatable :: reference
+    integer :: split, i, j, p, seed
+    integer :: sizes(len(input))
+
+    call partition_trace(input, [len(input)], reference, present(expected), options)
+    if (allocated(case_detail)) then
+      case_detail = 'Whole buffer: ' // case_detail
+      return
+    end if
+    if (present(expected)) then
+      if (.not. check_trace(reference, expected)) then
+        case_detail = 'Whole buffer: ' // case_detail
+        return
+      end if
+    end if
+
+    do split = 0, len(input)
+      if (.not. compare_trace(input, [split, 0, len(input) - split], reference, present(expected), &
+                              'Split after byte ' // decimal(split), options)) return
+    end do
+    sizes = 1
+    if (.not. compare_trace(input, sizes, reference, present(expected), 'One byte per buffer', options)) return
+
+    seed = 11
+    do i = 1, 6
+      p = 0
+      j = 0
+      do while (p < len(input))
+        seed = modulo(25173*seed + 13849, 65536)
+        j = j + 1
+        sizes(j) = min(len(input) - p, 1 + modulo(seed, 11))
+        p = p + sizes(j)
+      end do
+      if (.not. compare_trace(input, sizes(:j), reference, present(expected), &
+                              'Variable buffer sizes, run ' // decimal(i), options)) return
+    end do
+  end subroutine check_partitions
+
+  logical function check_trace (actual, expected)
+    character(*), intent(in) :: actual, expected
+
+    check_trace = actual == expected .and. len(actual) == len(expected)
+    if (.not. check_trace) then
+      case_detail = 'Expected events ' // show_bytes(expected) // ', got ' // show_bytes(actual)
+    end if
+  end function check_trace
+
+  logical function compare_trace (input, partition, reference, valid, context, options)
+    character(*), intent(in) :: input, reference, context
+    integer, intent(in) :: partition(:)
+    logical, intent(in) :: valid
+    integer, intent(in), optional :: options(:)
+    character(:), allocatable :: trace
+
+    call partition_trace(input, partition, trace, valid, options)
+    compare_trace = .false.
+    if (.not. allocated(case_detail)) compare_trace = check_trace(trace, reference)
+    if (.not. compare_trace) case_detail = context // ': ' // case_detail
+  end function compare_trace
+
+  subroutine partition_trace (input, sizes, trace, valid, options)
+    character(*), intent(in) :: input
+    integer, intent(in) :: sizes(:)
+    character(:), allocatable, intent(out) :: trace
+    logical, intent(in) :: valid
+    integer, intent(in), optional :: options(:)
+    type(fyajl_parser) :: parser
+    type(recorder), target :: callbacks
+    type(fyajl_status) :: stat
+    integer :: i, start, finish
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    if (present(options)) then
+      do i = 1, size(options)
+        call parser%set_option(options(i), stat)
+        if (.not. check_ok(parser, stat)) return
+      end do
+    end if
+
+    stat = FYAJL_STATUS_OK
+    start = 1
+    do i = 1, size(sizes)
+      finish = start + sizes(i) - 1
+      call parser%parse(input(start:finish), stat)
+      if (stat /= FYAJL_STATUS_OK) exit
+      if (.not. check(parser%bytes_consumed() == sizes(i), 'Expected ' // decimal(sizes(i)) // &
+                 ' consumed bytes, got ' // decimal(parser%bytes_consumed()))) return
+      start = finish + 1
+    end do
+    if (stat == FYAJL_STATUS_OK) call parser%complete_parse(stat)
+
+    if (valid) then
+      if (.not. check_ok(parser, stat)) return
+    else
+      if (.not. check(stat == FYAJL_STATUS_ERROR, &
+        'Expected a parser error, got ' // fyajl_status_to_string(stat))) return
+    end if
+    trace = callbacks%trace
+  end subroutine partition_trace
+
+  subroutine status_tests ()
+    integer, parameter :: consumed(*) = [1, 2, 5, 8, 9, 14, 15]
+    integer :: i
+
+    call reject_uninitialized()
+    call report_case('lifecycle / parse before initialization')
+    do i = 1, size(consumed)
+      call cancel_at_event(i, consumed(i))
+      call report_case('lifecycle / cancel at callback ' // decimal(i))
+    end do
+    call cancel_at_completion()
+    call report_case('lifecycle / cancel during completion')
+    call unset_comments()
+    call report_case('options / configure after an empty buffer and unset comments')
+    call unsupported_option()
+    call report_case('options / unsupported option with and without a status argument')
+    call late_option()
+    call report_case('options / reject configuration after parsing starts')
+    call interleave_and_copy()
+    call report_case('lifecycle / interleaved parsers, assignment, and repeated completion')
+  end subroutine status_tests
+
+  subroutine reject_uninitialized ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+
+    call parser%parse('', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Uninitialized parser accepted input')) return
+  end subroutine reject_uninitialized
+
+  subroutine cancel_at_event (event, consumed)
+    integer, intent(in) :: event, consumed
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(*), parameter :: input = '[{"x":42},null]'
+
+    callbacks%trace = ''
+    callbacks%stop_at = event
+    call parser%init(callbacks)
+    call parser%parse(input, stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Callback cancellation status')) return
+    if (.not. check(parser%bytes_consumed() == consumed, 'Incorrect cancellation byte count')) return
+    if (.not. check(callbacks%events == event, 'Extra event after callback canceled')) return
+    call parser%complete_parse(stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED .and. callbacks%events == event, 'Canceled completion')) return
+    call parser%parse('[]', stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED .and. callbacks%events == event, &
+        'Canceled parser resumed')) return
+    if (.not. check(parser%bytes_consumed() == 0, 'Canceled parser consumed bytes')) return
+    if (.not. check(index(fyajl_get_error(parser), 'Client canceled') == 1, 'Missing cancellation diagnostic')) return
+  end subroutine cancel_at_event
+
+  subroutine cancel_at_completion ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    callbacks%stop_at = 1
+    call parser%init(callbacks)
+    call parser%parse('42', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED .and. callbacks%events == 1, &
+        'Cancellation at completion')) return
+    if (.not. check(parser%bytes_consumed() == 2, 'Completion changed parse byte count')) return
+  end subroutine cancel_at_completion
+
+  subroutine unset_comments ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%set_option(comments, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%unset_option(comments, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('/*x*/42', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'unset_option had no effect')) return
+  end subroutine unset_comments
+
+  subroutine unsupported_option ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%set_option(-1, stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unsupported option was accepted')) return
+    if (.not. check(index(fyajl_get_error(parser), 'Unsupported') == 1, 'Unsupported option diagnostic missing')) return
+    call parser%init(callbacks)
+    call parser%set_option(-1)
+    call parser%parse('[]', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unchecked unsupported option did not produce a parser error')) return
+  end subroutine unsupported_option
+
+  subroutine late_option ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('[', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%set_option(comments, stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Parser options changed after parsing started')) return
+  end subroutine late_option
+
+  subroutine interleave_and_copy ()
+    type(fyajl_parser) :: parser, other, copy
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks, separate
+
+    callbacks%trace = ''
+    separate%trace = ''
+    call parser%init(callbacks)
+    call other%init(separate)
+    call parser%parse('[1', stat)
+    if (.not. check_ok(parser, stat)) return
+    call other%parse('true', stat)
+    if (.not. check_ok(other, stat)) return
+    copy = parser
+    call parser%parse(']', stat)
+    if (.not. check_ok(parser, stat)) return
+    call other%complete_parse(stat)
+    if (.not. check_ok(other, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    call copy%parse('2]', stat)
+    if (.not. check_ok(copy, stat)) return
+    call copy%complete_parse(stat)
+    if (.not. check_ok(copy, stat)) return
+    if (.not. check(callbacks%trace == '[|I1|]|I12|]|', 'Parser assignment did not copy parsing state')) return
+    if (.not. check(separate%trace == 'true|', 'Independent parser interfered with callbacks')) return
+    call parser%parse('null', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Completed parser accepted another document')) return
+  end subroutine interleave_and_copy
+
+  subroutine trailing_garbage_tests ()
+
+    call verify_trailing_garbage('options / trailing garbage after an object', &
+        ' {"x":[1,true]}', ' /*' // achar(0), '{|Kx|[|I1|true|]|}|')
+    call verify_trailing_garbage('options / trailing garbage after a string', '"x"', '"unfinished', 'Sx|')
+    call verify_trailing_garbage('options / trailing garbage after a literal', 'true', 'x', 'true|')
+    call verify_trailing_garbage('options / trailing garbage after an integer', '42', 'x', 'I42|')
+    call verify_trailing_garbage('options / trailing garbage after a real', &
+        '1.25e2', 'x', real_event(125.0_FYAJL_REAL_KIND) // '|')
+    call verify_trailing_garbage('options / trailing garbage option with no suffix', '42', '', 'I42|')
+    call verify_partitions('options / trailing garbage cannot hide an invalid literal in an array', &
+        '[truex]', options=[garbage])
+    call verify_partitions('options / trailing garbage cannot hide an invalid number in an array', &
+        '[42x]', options=[garbage])
+    call verify_partitions('options / trailing garbage cannot hide an incomplete exponent', '1e+x', options=[garbage])
+    call verify_partitions('options / trailing garbage cannot hide an incomplete array', '[1', options=[garbage])
+
+    call unset_trailing_garbage()
+    call report_case('options / unset trailing garbage')
+    call cancel_before_garbage()
+    call report_case('options / honor cancellation before trailing garbage')
+  end subroutine trailing_garbage_tests
+
+  subroutine unset_trailing_garbage ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%set_option(garbage, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%unset_option(garbage, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('[]x', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'unset_option did not restore trailing garbage rejection')) return
+  end subroutine unset_trailing_garbage
+
+  subroutine cancel_before_garbage ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    callbacks%stop_at = 1
+    call parser%init(callbacks)
+    call parser%set_option(garbage, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('truex', stat)
+    if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Trailing garbage suppressed callback cancellation')) return
+    if (.not. check(parser%bytes_consumed() == 4, 'Cancellation consumed part of the trailing garbage')) return
+  end subroutine cancel_before_garbage
+
+  subroutine verify_trailing_garbage (name, prefix, suffix, expected)
+    character(*), intent(in) :: name, prefix, suffix, expected
+    integer :: split
+
+    do split = 0, len(prefix) + len(suffix)
+      call check_trailing_garbage(prefix, suffix, expected, split)
+      if (allocated(case_detail)) then
+        case_detail = 'Split after byte ' // decimal(split) // ': ' // case_detail
+        exit
+      end if
+    end do
+    call report_case(name)
+  end subroutine verify_trailing_garbage
+
+  subroutine check_trailing_garbage (prefix, suffix, expected, split)
+    character(*), intent(in) :: prefix, suffix, expected
+    integer, intent(in) :: split
+    character(len(prefix)+len(suffix)) :: input
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    input = prefix // suffix
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%set_option(garbage, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse(input(:split), stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(parser%bytes_consumed() == min(split, len(prefix)), 'Wrong byte count in the first buffer')) return
+    call parser%parse(input(split+1:), stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(parser%bytes_consumed() == max(0, len(prefix) - split), &
+        'Wrong byte count in the second buffer')) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check_trace(callbacks%trace, expected)) return
+  end subroutine check_trailing_garbage
+
+  subroutine document_option_tests ()
+
+    call verify_partitions('options / multiple values separated by whitespace', &
+        '{"a":1} [2] true', '{|Ka|I1|}|[|I2|]|true|', [multiple])
+    call verify_partitions('options / adjacent top-level values', &
+        '{}[]truefalse1null', '{|}|[|]|true|false|I1|null|', [multiple])
+    call verify_partitions('options / multiple values take precedence over trailing garbage', &
+        '[] {}', '[|]|{|}|', [multiple, garbage])
+    call verify_partitions('options / multiple values reject trailing garbage', &
+        '[] garbage', options=[multiple, garbage])
+    call verify_partitions('options / multiple values disabled by default', '[]{}')
+    call verify_partitions('options / multiple values still require a value', '', options=[multiple])
+    call verify_partitions('options / multiple values reject an unfinished last value', '[1] [2', options=[multiple])
+
+    call verify_partitions('options / partial document accepts empty input', '', '', [partial])
+    call verify_partitions('options / partial document accepts an open array', '[1,2', '[|I1|I2|', [partial])
+    call verify_partitions('options / partial document accepts an open object', '{"x":', '{|Kx|', [partial])
+    call verify_partitions('options / partial document accepts an open string', '"abc', '', [partial])
+    call verify_partitions('options / partial document accepts an open block comment', &
+        '/*abc*', '', [comments, partial])
+    call verify_partitions('options / multiple values with a partial last value', &
+        '[1] [2', '[|I1|]|[|I2|', [multiple, partial])
+    call verify_partitions('options / partial document rejects an incomplete escape', '"abc' // bs, options=[partial])
+    call verify_partitions('options / partial document rejects an incomplete literal', 'tru', options=[partial])
+    call verify_partitions('options / partial document rejects an incomplete number', '1e', options=[partial])
+    call verify_partitions('options / partial document rejects an incomplete comment opener', &
+        '/', options=[comments, partial])
+    call verify_partitions('options / partial document rejects a trailing comma', '[1,]', options=[partial])
+    call verify_partitions('options / partial document rejects a mismatched delimiter', '{]', options=[partial])
+
+  end subroutine document_option_tests
+
+  subroutine unicode_tests ()
+
+    character(*), parameter :: u = bs // 'u'
+    character(*), parameter :: e_acute = char(195) // char(169), euro = char(226) // char(130) // char(172), &
+        clef = char(240) // char(157) // char(132) // char(158)
+    character(*), parameter :: first_three_bytes = char(224) // char(160) // char(128), &
+        first_four_bytes = char(240) // char(144) // char(128) // char(128), &
+        last_four_bytes = char(244) // char(143) // char(191) // char(191)
+    integer, parameter :: unchecked = FYAJL_DONT_VALIDATE_STRINGS
+    character(6), parameter :: bad_utf8(*) = [character(6) :: &
+        '"' // char(128) // '"', &                                 ! stray continuation
+        '"' // char(192) // char(128) // '"', &                    ! overlong two-byte sequence
+        '"' // char(224) // char(159) // char(191) // '"', &       ! overlong three-byte sequence
+        '"' // char(237) // char(160) // char(128) // '"', &       ! encoded surrogate
+        '"' // char(240) // char(143) // char(191) // char(191) // '"', &  ! overlong four-byte sequence
+        '"' // char(244) // char(144) // char(128) // char(128) // '"', &  ! above U+10FFFF
+        '"' // char(245) // char(128) // char(128) // char(128) // '"', &  ! invalid leading byte
+        '"' // char(226) // char(130) // '"', &                    ! closing quote instead of continuation
+        '"' // char(194) // 'x"']                                  ! ASCII instead of continuation
+    integer :: i
+
+    call verify_partitions('unicode / escaped ASCII and embedded zero', &
+        '"' // u // '0041' // u // '0000B"', 'SA' // achar(0) // 'B|')
+    call verify_partitions('unicode / decode escapes in keys and values and combine surrogates', &
+        '{"' // u // '00e9":"' // u // '20AC' // u // 'D834' // u // 'dD1e"}', &
+        '{|K' // e_acute // '|S' // euro // clef // '|}|')
+    call verify_partitions('unicode / escaped UTF-8 boundaries', &
+        '"' // u // '0800' // u // 'D800' // u // 'DC00' // u // 'DBFF' // u // 'DFFF"', &
+        'S' // first_three_bytes // first_four_bytes // last_four_bytes // '|')
+    call verify_partitions('unicode / literal UTF-8 in keys and values', &
+        '{"' // e_acute // '":"' // euro // clef // '"}', '{|K' // e_acute // '|S' // euro // clef // '|}|')
+    call verify_partitions('unicode / literal UTF-8 boundaries', &
+        '"' // first_three_bytes // first_four_bytes // last_four_bytes // '"', &
+        'S' // first_three_bytes // first_four_bytes // last_four_bytes // '|')
+    call verify_partitions('unicode / surrogate pair across token buffer growth', &
+        '"' // repeat('x', 127) // u // 'D834' // u // 'DD1E"', &
+        'S' // repeat('x', 127) // clef // '|')
+
+    call verify_partitions('unicode / invalid hexadecimal digit', '"' // u // '12x4"')
+    call verify_partitions('unicode / quote in a short escape', '"' // u // '123"')
+    call verify_partitions('unicode / partial unchecked string rejects a short escape', &
+        '"' // u // '123', options=[unchecked, partial])
+    call verify_partitions('unicode / missing low surrogate', '"' // u // 'D800"')
+    call verify_partitions('unicode / partial string rejects an unpaired high surrogate', &
+        '"' // u // 'D800', options=[partial])
+    call verify_partitions('unicode / partial string rejects an unfinished surrogate escape', &
+        '"' // u // 'D800' // bs, options=[partial])
+    call verify_partitions('unicode / ordinary escape instead of a low surrogate', '"' // u // 'D800' // bs // 'n"')
+    call verify_partitions('unicode / non-surrogate after a high surrogate', '"' // u // 'D800' // u // '0041"')
+    call verify_partitions('unicode / two high surrogates', '"' // u // 'D800' // u // 'D800"')
+    call verify_partitions('unicode / validation option rejects a lone low surrogate', &
+        '"' // u // 'DC00"', options=[unchecked])
+    call verify_partitions('unicode / validation option rejects an unescaped zero', &
+        '"' // achar(0) // '"', options=[unchecked])
+
+    do i = 1, size(bad_utf8)
+      call verify_partitions('unicode / reject malformed UTF-8 ' // show_bytes(trim(bad_utf8(i))), trim(bad_utf8(i)))
+    end do
+    call verify_partitions('unicode / escape instead of a UTF-8 continuation byte', '"' // char(194) // bs // 'n"')
+    call verify_partitions('unicode / partial string rejects incomplete UTF-8', &
+        '"' // char(226) // char(130), options=[partial])
+    call verify_partitions('unicode / unchecked partial string accepts incomplete UTF-8', &
+        '"' // char(226) // char(130), '', [partial, unchecked])
+    call verify_partitions('unicode / unchecked string preserves raw bytes and decodes escapes', &
+        '"' // char(255) // u // '0041"', 'S' // char(255) // 'A|', [unchecked])
+    call verify_partitions('unicode / invalid UTF-8 in an object key', '{"' // char(255) // '":null}')
+    call verify_partitions('unicode / unchecked object key preserves invalid UTF-8', &
+        '{"' // char(255) // '":null}', '{|K' // char(255) // '|null|}|', [unchecked])
+
+    call reenable_utf8()
+    call report_case('unicode / re-enable UTF-8 validation')
+  end subroutine unicode_tests
+
+  subroutine reenable_utf8 ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    integer, parameter :: unchecked = FYAJL_DONT_VALIDATE_STRINGS
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%set_option(unchecked, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%unset_option(unchecked, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('"' // char(255) // '"', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'unset_option did not restore UTF-8 validation')) return
+  end subroutine reenable_utf8
+
+  subroutine diagnostic_tests ()
+
+    call diagnostic_crlf()
+    call report_case('diagnostics / cross-buffer CRLF, caret, and brief diagnostics')
+    call diagnostic_eof()
+    call report_case('diagnostics / caret at end of input')
+    call diagnostic_grammar()
+    call report_case('diagnostics / caret on a trailing comma')
+    call diagnostic_control()
+    call report_case('diagnostics / escape an unescaped zero in the excerpt')
+    call diagnostic_escape()
+    call report_case('diagnostics / malformed Unicode escape across buffers')
+    call diagnostic_utf8()
+    call report_case('diagnostics / invalid UTF-8 continuation across buffers')
+    call diagnostic_history()
+    call report_case('diagnostics / excerpt when a token start is too old')
+  end subroutine diagnostic_tests
+
+  subroutine diagnostic_crlf ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('{' // cr, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse(lf // tab // '"a":[1,2, f', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('oo, 3]}', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Malformed literal accepted')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, '(line 2, byte column 12, byte 15)') > 0, message)) return
+    if (.not. check(index(message, lf // bs // 't"a":[1,2, foo, 3]}' // lf // repeat(' ', 12) // '^') > 0, message)) return
+    if (.not. check(index(fyajl_get_error(parser, .false.), lf) == 0, 'Brief diagnostic showed an excerpt')) return
+    if (.not. check(fyajl_get_error(parser, .true., ['x']) == message, &
+        'Legacy diagnostic buffer changed retained context')) return
+  end subroutine diagnostic_crlf
+
+  subroutine diagnostic_eof ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('[1,', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Truncated array accepted')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, &
+        'end of input') > 0 .and. index(message, lf // '[1,' // lf // '   ^') > 0, message)) return
+  end subroutine diagnostic_eof
+
+  subroutine diagnostic_grammar ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('[1,]', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Trailing comma accepted by default')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, lf // '[1,]' // lf // '   ^') > 0, message)) return
+  end subroutine diagnostic_grammar
+
+  subroutine diagnostic_control ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('"' // achar(0) // '"', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unescaped zero byte accepted')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, lf // '"' // bs // 'x00"' // lf // ' ^') > 0, message)) return
+  end subroutine diagnostic_control
+
+  subroutine diagnostic_escape ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('"' // bs // 'u12', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('x4"', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Malformed Unicode escape accepted')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, 'hexadecimal digit') > 0 .and. index(message, ', byte 6)') > 0, message)) return
+    if (.not. check(parser%bytes_consumed() == 0, 'Consumed an invalid hexadecimal digit')) return
+  end subroutine diagnostic_escape
+
+  subroutine diagnostic_utf8 ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse('"' // char(224), stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse(char(159) // char(191) // '"', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Overlong UTF-8 accepted across buffers')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, &
+        'UTF-8 continuation byte') > 0 .and. index(message, ', byte 3)') > 0, message)) return
+    if (.not. check(parser%bytes_consumed() == 0, 'Consumed an invalid UTF-8 continuation byte')) return
+  end subroutine diagnostic_utf8
+
+  subroutine diagnostic_history ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: message
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse(repeat('9', 2048), stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Long overflowing integer accepted')) return
+    message = fyajl_get_error(parser)
+    if (.not. check(index(message, '(line 1, byte column 2049, byte 2049)') > 0, message)) return
+    if (.not. check(index(message, lf // '...' // repeat('9', 64) // lf // repeat(' ', 67) // '^') > 0, message)) return
+  end subroutine diagnostic_history
+
+  subroutine buffer_and_depth_tests ()
+
+    call array_buffer()
+    call report_case('streaming / strided and empty arrays, then scalar input')
+    call long_token()
+    call report_case('streaming / long string survives token buffer growth')
+    call max_depth()
+    call report_case('limits / accept maximum nesting depth')
+    call too_deep()
+    call report_case('limits / reject excessive nesting depth')
+  end subroutine buffer_and_depth_tests
+
+  subroutine array_buffer ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character :: buffer(6)
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    buffer = ['"', 'x', 'a', 'x', ' ', 'x']
+    call parser%parse(buffer(::2), stat)
+    if (.not. check_ok(parser, stat)) return
+    buffer = 'x'
+    call parser%parse(buffer(:0), stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(parser%bytes_consumed() == 0, 'Empty array buffer consumed bytes')) return
+    call parser%parse('"', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(callbacks%trace == 'Sa |', 'Parser retained a reference to the input buffer')) return
+  end subroutine array_buffer
+
+  subroutine long_token ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    character(:), allocatable :: long_string
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    long_string = repeat('a ', 50000)
+    call parser%parse('"' // long_string, stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse('"', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(callbacks%trace == 'S' // long_string // '|', 'Long buffered string was corrupted')) return
+  end subroutine long_token
+
+  subroutine max_depth ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%keep_trace = .false.
+    call parser%init(callbacks)
+    call parser%parse(repeat('[', 4096), stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%parse(repeat(']', 4096), stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(callbacks%events == 8192, 'Deep nesting lost events')) return
+  end subroutine max_depth
+
+  subroutine too_deep ()
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+
+    callbacks%trace = ''
+    call parser%init(callbacks)
+    call parser%parse(repeat('[', 4097), stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Parser accepted nesting past its depth limit')) return
+    if (.not. check(index(fyajl_get_error(parser), 'nesting depth') > 0, 'Missing depth limit diagnostic')) return
+  end subroutine too_deep
+
+  subroutine restore_ieee_state ()
+    use, intrinsic :: ieee_exceptions, only: ieee_status_type, ieee_get_status, ieee_set_status, ieee_inexact, &
+        ieee_support_halting, ieee_get_halting_mode, ieee_set_halting_mode, ieee_get_flag, ieee_set_flag
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    type(ieee_status_type) :: saved
+    logical :: halting, raised
+
+    if (.not. ieee_support_halting(ieee_inexact)) then
+      call skip_case('Compiler does not support halting on inexact')
+      return
+    end if
+
+    callbacks%keep_trace = .false.
+    call parser%init(callbacks)
+    call ieee_get_status(saved)
+    call ieee_set_flag(ieee_inexact, .false.)
+    call ieee_set_halting_mode(ieee_inexact, .true.)
+    call parser%parse('0.1 ', stat)
+    call ieee_get_halting_mode(ieee_inexact, halting)
+    call ieee_get_flag(ieee_inexact, raised)
+    call ieee_set_status(saved)
+
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(callbacks%events == 1, 'Expected a real callback for 0.1')) return
+    if (.not. check(halting, 'Parser left inexact halting disabled')) return
+    if (.not. check(.not. raised, 'Conversion left the inexact flag set')) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+  end subroutine restore_ieee_state
+
+  subroutine stream_test (blocks)
+    integer, intent(in) :: blocks
+    integer, parameter :: values_per_block = 128
+    character(*), parameter :: chunk = repeat('0,', values_per_block)
+    type(fyajl_parser) :: parser
+    type(fyajl_status) :: stat
+    type(recorder), target :: callbacks
+    integer :: i
+
+    callbacks%keep_trace = .false.
+    call parser%init(callbacks)
+    call parser%parse('[', stat)
+    if (.not. check_ok(parser, stat)) return
+    do i = 1, blocks
+      call parser%parse(chunk, stat)
+      if (.not. check_ok(parser, stat)) return
+    end do
+    call parser%parse('0]', stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    if (.not. check(callbacks%events == blocks*values_per_block + 3, 'Large stream lost events')) return
+  end subroutine stream_test
+
+end program native_parser_test
