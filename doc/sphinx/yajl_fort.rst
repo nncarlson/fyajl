@@ -16,7 +16,7 @@ Synopsis
    use fyajl_parser_type
 
 Derived types
-  ``fyajl_callbacks`` (abstract), ``fyajl_parser``, ``fyajl_status``
+  ``fyajl_callbacks`` (abstract), ``fyajl_parser``
 Functions
   ``fyajl_get_error``, ``fyajl_status_to_string``, ``fyajl_get_version``
 Parameters
@@ -169,7 +169,7 @@ a callback object and initialize the parser with it.
 
    type(my_callbacks), target :: callbacks
    type(fyajl_parser) :: parser
-   type(fyajl_status) :: stat
+   integer :: stat
 
    call parser%init(callbacks)
    call parser%parse(buffer, stat)
@@ -204,15 +204,16 @@ place.
 Error handling
 --------------
 
-``parse`` and ``complete_parse`` return a ``type(fyajl_status)`` that can be
-compared with ``==`` and ``/=``.
+``parse`` and ``complete_parse`` return a default integer status. Use the
+named constants in comparisons or ``select case``. When migrating from
+fYAJL 1.x, replace ``type(fyajl_status)`` declarations with ``integer``.
 
-``FYAJL_STATUS_OK``
+``FYAJL_STATUS_OK`` (``0``)
   The call succeeded.
-``FYAJL_STATUS_ERROR``
-  The parser encountered an error.
-``FYAJL_STATUS_CLIENT_CANCELED``
+``FYAJL_STATUS_CLIENT_CANCELED`` (``1``)
   A callback supplied an allocated message and stopped parsing.
+``FYAJL_STATUS_ERROR`` (``2``)
+  The parser encountered an error.
 
 ``fyajl_status_to_string(stat)`` describes a status code. Use
 ``fyajl_get_error(parser)`` for the diagnostic. It returns a single string

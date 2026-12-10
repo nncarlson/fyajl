@@ -181,7 +181,7 @@ contains
 
   logical function check_ok (parser, stat)
     type(fyajl_parser), intent(in) :: parser
-    type(fyajl_status), intent(in) :: stat
+    integer, intent(in) :: stat
 
     check_ok = stat == FYAJL_STATUS_OK
     if (.not. check_ok) case_detail = fyajl_get_error(parser)
@@ -380,7 +380,7 @@ contains
     integer, intent(in), optional :: options(:)
     type(fyajl_parser) :: parser
     type(recorder), target :: callbacks
-    type(fyajl_status) :: stat
+    integer :: stat
     integer :: i, start, finish
 
     callbacks%trace = ''
@@ -418,6 +418,8 @@ contains
     integer, parameter :: starts(*) = [1, 2, 3, 7, 9, 11, 15]
     integer :: i
 
+    call check_status_codes()
+    call report_case('status / integer codes and descriptions')
     call reject_uninitialized()
     call report_case('lifecycle / parse before initialization')
     do i = 1, size(consumed)
@@ -438,9 +440,20 @@ contains
     call report_case('lifecycle / interleaved parsers, assignment, and repeated completion')
   end subroutine status_tests
 
+  subroutine check_status_codes ()
+    integer, parameter :: codes(*) = [FYAJL_STATUS_OK, FYAJL_STATUS_CLIENT_CANCELED, FYAJL_STATUS_ERROR]
+
+    if (.not. check(all(codes == [0, 1, 2]), 'Incorrect integer status codes')) return
+    if (.not. check(fyajl_status_to_string(FYAJL_STATUS_OK) == 'ok', 'Incorrect success description')) return
+    if (.not. check(fyajl_status_to_string(FYAJL_STATUS_CLIENT_CANCELED) == 'client canceled parsing', &
+        'Incorrect cancellation description')) return
+    if (.not. check(fyajl_status_to_string(FYAJL_STATUS_ERROR) == 'parse error', 'Incorrect error description')) return
+    if (.not. check(fyajl_status_to_string(-1) == 'unknown status', 'Incorrect unknown status description')) return
+  end subroutine check_status_codes
+
   subroutine reject_uninitialized ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
 
     call parser%parse('', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Uninitialized parser accepted input')) return
@@ -451,7 +464,7 @@ contains
   subroutine cancel_at_event (event, consumed, start)
     integer, intent(in) :: event, consumed, start
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(*), parameter :: input = '[{"x":42},null]'
     character(:), allocatable :: location, message
@@ -478,7 +491,7 @@ contains
 
   subroutine cancel_at_completion ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -496,7 +509,7 @@ contains
 
   subroutine cancel_without_explanation ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -516,7 +529,7 @@ contains
 
   subroutine unset_comments ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -533,7 +546,7 @@ contains
 
   subroutine unsupported_option ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -549,7 +562,7 @@ contains
 
   subroutine late_option ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -562,7 +575,7 @@ contains
 
   subroutine interleave_and_copy ()
     type(fyajl_parser) :: parser, other, copy
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks, separate
 
     callbacks%trace = ''
@@ -617,7 +630,7 @@ contains
 
   subroutine unset_trailing_garbage ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -632,7 +645,7 @@ contains
 
   subroutine cancel_before_garbage ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -664,7 +677,7 @@ contains
     integer, intent(in) :: split
     character(len(prefix)+len(suffix)) :: input
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     input = prefix // suffix
@@ -791,7 +804,7 @@ contains
 
   subroutine reenable_utf8 ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     integer, parameter :: unchecked = FYAJL_DONT_VALIDATE_STRINGS
 
@@ -835,7 +848,7 @@ contains
 
   subroutine diagnostic_crlf ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -855,7 +868,7 @@ contains
 
   subroutine diagnostic_eof ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -872,7 +885,7 @@ contains
 
   subroutine diagnostic_grammar ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -887,7 +900,7 @@ contains
 
   subroutine diagnostic_control ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -901,7 +914,7 @@ contains
 
   subroutine diagnostic_escape ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -918,7 +931,7 @@ contains
 
   subroutine diagnostic_utf8 ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -937,7 +950,7 @@ contains
 
   subroutine diagnostic_utf8_width ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(*), parameter :: first = '["' // achar(195) // achar(169) // '","e' // achar(204)
     character(*), parameter :: second = achar(129) // '",0]'
@@ -957,7 +970,7 @@ contains
 
   subroutine diagnostic_utf8_clip_left ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(*), parameter :: source_tail = repeat('x', 30) // '",]'
     character(:), allocatable :: message
@@ -973,7 +986,7 @@ contains
 
   subroutine diagnostic_utf8_clip_right ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(*), parameter :: prefix = '"' // repeat('x', 62)
     character(3), parameter :: accents(*) = [character(3) :: achar(195) // achar(169), 'e' // achar(204) // achar(129)]
@@ -997,7 +1010,7 @@ contains
 
   subroutine diagnostic_history ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -1015,7 +1028,7 @@ contains
 
   subroutine diagnostic_split_rejection ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -1035,7 +1048,7 @@ contains
 
   subroutine diagnostic_long_rejection ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: message
 
@@ -1066,7 +1079,7 @@ contains
 
   subroutine array_buffer ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character :: buffer(6)
 
@@ -1088,7 +1101,7 @@ contains
 
   subroutine long_token ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     character(:), allocatable :: long_string
 
@@ -1106,7 +1119,7 @@ contains
 
   subroutine max_depth ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%keep_trace = .false.
@@ -1122,7 +1135,7 @@ contains
 
   subroutine too_deep ()
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
@@ -1136,7 +1149,7 @@ contains
     use, intrinsic :: ieee_exceptions, only: ieee_status_type, ieee_get_status, ieee_set_status, ieee_inexact, &
         ieee_support_halting, ieee_get_halting_mode, ieee_set_halting_mode, ieee_get_flag, ieee_set_flag
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     type(ieee_status_type) :: saved
     logical :: halting, raised
@@ -1169,7 +1182,7 @@ contains
     integer, parameter :: values_per_block = 128
     character(*), parameter :: chunk = repeat('0,', values_per_block)
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     type(recorder), target :: callbacks
     integer :: i
 

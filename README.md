@@ -8,7 +8,7 @@ own data structures directly and enforce application-specific constraints
 during parsing, without constructing an intermediate JSON tree.
 
 fYAJL 2.0 provides the `fyajl_parser_type` module. When upgrading from 1.x,
-update your `use` statements and callback implementations.
+update your `use` statements, status declarations, and callback implementations.
 
 fYAJL 1.0 is a drop-in source replacement for the `yajl_fort` parser interface
 in YAJL-Fort 1.4, replacing its dependency on the YAJL C library with a pure

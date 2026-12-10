@@ -53,17 +53,7 @@ module fyajl_parser_type
     end subroutine
   end interface
 
-  type, public :: fyajl_status
-    private
-    integer :: value
-  contains
-    procedure, private :: status_eq, status_ne
-    generic :: operator(==) => status_eq
-    generic :: operator(/=) => status_ne
-  end type fyajl_status
-
-  type(fyajl_status), parameter, public :: FYAJL_STATUS_OK = fyajl_status(0), &
-      FYAJL_STATUS_CLIENT_CANCELED = fyajl_status(1), FYAJL_STATUS_ERROR = fyajl_status(2)
+  integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2
   public :: fyajl_get_error, fyajl_status_to_string, fyajl_get_version
 
   integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_ALLOW_TRAILING_GARBAGE = 4, &
@@ -183,14 +173,14 @@ contains
   subroutine set_option(this, option, stat)
     class(fyajl_parser), intent(inout) :: this
     integer, intent(in) :: option
-    type(fyajl_status), intent(out), optional :: stat
+    integer, intent(out), optional :: stat
     call configure(this, option, .true., stat)
   end subroutine
 
   subroutine unset_option(this, option, stat)
     class(fyajl_parser), intent(inout) :: this
     integer, intent(in) :: option
-    type(fyajl_status), intent(out), optional :: stat
+    integer, intent(out), optional :: stat
     call configure(this, option, .false., stat)
   end subroutine
 
@@ -199,7 +189,7 @@ contains
     class(fyajl_parser), intent(inout) :: this
     integer, intent(in) :: option
     logical, intent(in) :: enable
-    type(fyajl_status), intent(out), optional :: stat
+    integer, intent(out), optional :: stat
 
     if (present(stat)) stat = FYAJL_STATUS_ERROR
     if (this%state == failed .or. this%state == canceled) return
@@ -238,7 +228,7 @@ contains
   subroutine parse_string(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
     character(*), intent(in) :: buffer
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
     ! Sequence association views the scalar string as length-one characters.
     call parse_input(this, len(buffer, kind=int64), buffer, stat)
   end subroutine
@@ -246,7 +236,7 @@ contains
   subroutine parse_array(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
     character, intent(in) :: buffer(:)
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
     call parse_input(this, size(buffer, kind=int64), buffer, stat)
   end subroutine
 
@@ -267,7 +257,7 @@ contains
     class(fyajl_parser), intent(inout) :: this
     integer(int64), intent(in) :: length
     character, intent(in) :: buffer(length)
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
 
     integer(int64) :: i
     integer :: token, count, k
@@ -351,7 +341,7 @@ contains
   subroutine complete_parse(this, stat)
 
     class(fyajl_parser), intent(inout) :: this
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
 
     integer :: token
 
@@ -381,11 +371,10 @@ contains
 
   end subroutine complete_parse
 
-  ! Map parser states to public status codes and provide comparisons and
-  ! short descriptions for those codes. Both active and completed map to
-  ! FYAJL_STATUS_OK. FYAJL_GET_ERROR provides the input-specific diagnostic.
+  ! Map parser states to public status codes. Both active and completed map
+  ! to FYAJL_STATUS_OK. FYAJL_GET_ERROR provides the input-specific diagnostic.
 
-  type(fyajl_status) function current_status(this) result(stat)
+  integer function current_status(this) result(stat)
     class(fyajl_parser), intent(in) :: this
     select case (this%state)
     case (active, completed)
@@ -397,27 +386,15 @@ contains
     end select
   end function
 
-  pure logical function status_eq(this, other)
-    class(fyajl_status), intent(in) :: this
-    type(fyajl_status), intent(in) :: other
-    status_eq = this%value == other%value
-  end function
-
-  pure logical function status_ne(this, other)
-    class(fyajl_status), intent(in) :: this
-    type(fyajl_status), intent(in) :: other
-    status_ne = .not. status_eq(this, other)
-  end function
-
   function fyajl_status_to_string(code) result(string)
-    type(fyajl_status), intent(in) :: code
+    integer, intent(in) :: code
     character(:), allocatable :: string
-    select case (code%value)
-    case (FYAJL_STATUS_OK%value)
+    select case (code)
+    case (FYAJL_STATUS_OK)
       string = 'ok'
-    case (FYAJL_STATUS_CLIENT_CANCELED%value)
+    case (FYAJL_STATUS_CLIENT_CANCELED)
       string = 'client canceled parsing'
-    case (FYAJL_STATUS_ERROR%value)
+    case (FYAJL_STATUS_ERROR)
       string = 'parse error'
     case default
       string = 'unknown status'

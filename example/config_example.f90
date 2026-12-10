@@ -92,7 +92,7 @@ contains
     class(example_callbacks), target, intent(inout) :: callbacks
 
     type(fyajl_parser) :: parser
-    type(fyajl_status) :: stat
+    integer :: stat
     character(:), allocatable :: filename
     character(256) :: iom
     character :: buffer(64)
