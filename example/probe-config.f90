@@ -10,7 +10,7 @@
 module probe_config_reader
 
   use config_example, only: example_callbacks
-  use yajl_fort, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND
+  use fyajl_parser_type, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND
   implicit none
   private
 

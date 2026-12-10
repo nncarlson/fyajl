@@ -1,6 +1,6 @@
-set(LIB_MOD_DIR ${CMAKE_CURRENT_BINARY_DIR}/mod_files/)
+set(LIB_MOD_DIR ${CMAKE_CURRENT_BINARY_DIR}/mod_files/fyajl_parser_type/)
 
-add_library(yajl_fort yajl_fort.F90)
+add_library(yajl_fort fyajl_parser_type.F90)
 add_library(fYAJL::fyajl ALIAS yajl_fort)
 
 set_target_properties(yajl_fort PROPERTIES

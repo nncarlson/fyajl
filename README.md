@@ -7,6 +7,9 @@ events through type-bound callbacks, allowing applications to populate their
 own data structures directly and enforce application-specific constraints
 during parsing, without constructing an intermediate JSON tree.
 
+fYAJL 2.0 provides the `fyajl_parser_type` module. When upgrading from 1.x,
+update your `use` statements and callback implementations.
+
 fYAJL 1.0 is a drop-in source replacement for the `yajl_fort` parser interface
 in YAJL-Fort 1.4, replacing its dependency on the YAJL C library with a pure
 Fortran implementation. The original YAJL C library was last released in 2014
@@ -60,7 +63,7 @@ fpm install --prefix /path/to/install
 
 ### Compile the source with your application
 
-Copy `src/yajl_fort.F90` and `LICENSE` from the prepared release archive
+Copy `src/fyajl_parser_type.F90` and `LICENSE` from the prepared release archive
 into your project and compile the Fortran file with your application.
 [Source-copy instructions](https://fyajl.readthedocs.io/en/stable/build.html#copy-the-source)
 

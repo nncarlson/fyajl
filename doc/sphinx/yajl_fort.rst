@@ -1,10 +1,10 @@
 .. _yajl_fort:
 
-====================
-The yajl_fort module
-====================
+============================
+The fyajl_parser_type module
+============================
 
-The ``yajl_fort`` module is an event-driven JSON parser written in
+The ``fyajl_parser_type`` module is an event-driven JSON parser written in
 Fortran 2018. Applications feed it successive input buffers and handle
 events with type-bound callbacks. Callbacks can populate application
 data structures or reject input that violates application rules.
@@ -13,7 +13,7 @@ Synopsis
 ========
 .. code-block:: fortran
 
-   use yajl_fort
+   use fyajl_parser_type
 
 Derived types
   ``fyajl_callbacks`` (abstract), ``fyajl_parser``, ``fyajl_status``
@@ -122,7 +122,8 @@ An allocated message stops parsing immediately with
 ``Client canceled parsing.``. The parser replaces ASCII control characters
 in the message with spaces so the explanation stays on one line.
 
-To migrate from fYAJL 1.x, replace each integer-returning callback with a
+To migrate from fYAJL 1.x, change ``use yajl_fort`` to
+``use fyajl_parser_type``. Replace each integer-returning callback with a
 subroutine and replace the terminate return value with a message assignment.
 Already delivered events remain in effect. ``FYAJL_INTEGER_KIND`` and
 ``FYAJL_REAL_KIND`` are ``int64`` and ``real64`` from ``iso_fortran_env``.
@@ -344,7 +345,7 @@ that is very similar to JSON, but that is much better suited to Fortran use.
 A subset of JSON maps naturally to this data structure, and the
 `parameter_list_json
 <https://github.com/nncarlson/petaca/blob/master/src/parameter_list_json.F90>`_
-module provides procedures built on ``yajl_fort`` for populating this
+module provides procedures built on ``fyajl_parser_type`` for populating this
 structure with JSON data read from a file or string. This illustrates a
 major advantage of the customized callback approach, in that the callbacks
 implement the grammar of this JSON subset so that syntax errors are

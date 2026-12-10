@@ -1,5 +1,5 @@
 module parser_test_callbacks
-  use yajl_fort
+  use fyajl_parser_type
   implicit none
 
   type, extends(fyajl_callbacks) :: recorder
@@ -112,7 +112,7 @@ end module parser_test_callbacks
 
 program native_parser_test
   use, intrinsic :: iso_fortran_env, only: output_unit
-  use yajl_fort
+  use fyajl_parser_type
   use parser_test_callbacks, only: recorder, real_event
   implicit none
 

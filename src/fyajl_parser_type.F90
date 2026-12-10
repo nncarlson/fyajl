@@ -1,10 +1,10 @@
 !!
-!! YAJL_FORT -- Native streaming JSON parser with application callbacks.
+!! FYAJL_PARSER_TYPE -- Native streaming JSON parser with application callbacks.
 !!
 !! SPDX-License-Identifier: MIT
 !!
 
-module yajl_fort
+module fyajl_parser_type
 
   use, intrinsic :: iso_fortran_env, only: int64, real64
   implicit none
@@ -1602,4 +1602,4 @@ contains
 
   end subroutine grow_text
 
-end module yajl_fort
+end module fyajl_parser_type

@@ -1,5 +1,5 @@
 program consumer
-  use yajl_fort, only: fyajl_get_version, fyajl_parser
+  use fyajl_parser_type, only: fyajl_get_version, fyajl_parser
   implicit none
 
   type(fyajl_parser) :: parser

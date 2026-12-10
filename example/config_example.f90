@@ -10,7 +10,7 @@
 module config_example
 
   use, intrinsic :: iso_fortran_env, only: error_unit, iostat_end
-  use yajl_fort
+  use fyajl_parser_type
   implicit none
   private
   public :: example_callbacks, read_config
