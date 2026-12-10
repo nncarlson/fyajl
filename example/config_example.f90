@@ -138,7 +138,7 @@ contains
     close(lun)
 
     if (stat /= FYAJL_STATUS_OK) then
-      write(error_unit, '(a)') fyajl_get_error(parser)
+      write(error_unit, '(a)') parser%get_error()
       stop 1
     end if
 

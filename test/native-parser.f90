@@ -184,7 +184,7 @@ contains
     integer, intent(in) :: stat
 
     check_ok = stat == FYAJL_STATUS_OK
-    if (.not. check_ok) case_detail = fyajl_get_error(parser)
+    if (.not. check_ok) case_detail = parser%get_error()
   end function check_ok
 
   subroutine skip_case (reason)
@@ -408,18 +408,19 @@ contains
       if (.not. check_ok(parser, stat)) return
     else
       if (.not. check(stat == FYAJL_STATUS_ERROR, &
-        'Expected a parser error, got ' // fyajl_status_to_string(stat))) return
+        'Expected a parser error, got status ' // decimal(stat))) return
     end if
     trace = callbacks%trace
   end subroutine partition_trace
 
   subroutine status_tests ()
+    integer, parameter :: codes(*) = [FYAJL_STATUS_OK, FYAJL_STATUS_CLIENT_CANCELED, FYAJL_STATUS_ERROR]
     integer, parameter :: consumed(*) = [1, 2, 5, 8, 9, 14, 15]
     integer, parameter :: starts(*) = [1, 2, 3, 7, 9, 11, 15]
     integer :: i
 
-    call check_status_codes()
-    call report_case('status / integer codes and descriptions')
+    if (any(codes /= [0, 1, 2])) case_detail = 'Incorrect integer status codes'
+    call report_case('status / integer codes')
     call reject_uninitialized()
     call report_case('lifecycle / parse before initialization')
     do i = 1, size(consumed)
@@ -440,25 +441,14 @@ contains
     call report_case('lifecycle / interleaved parsers, assignment, and repeated completion')
   end subroutine status_tests
 
-  subroutine check_status_codes ()
-    integer, parameter :: codes(*) = [FYAJL_STATUS_OK, FYAJL_STATUS_CLIENT_CANCELED, FYAJL_STATUS_ERROR]
-
-    if (.not. check(all(codes == [0, 1, 2]), 'Incorrect integer status codes')) return
-    if (.not. check(fyajl_status_to_string(FYAJL_STATUS_OK) == 'ok', 'Incorrect success description')) return
-    if (.not. check(fyajl_status_to_string(FYAJL_STATUS_CLIENT_CANCELED) == 'client canceled parsing', &
-        'Incorrect cancellation description')) return
-    if (.not. check(fyajl_status_to_string(FYAJL_STATUS_ERROR) == 'parse error', 'Incorrect error description')) return
-    if (.not. check(fyajl_status_to_string(-1) == 'unknown status', 'Incorrect unknown status description')) return
-  end subroutine check_status_codes
-
   subroutine reject_uninitialized ()
     type(fyajl_parser) :: parser
     integer :: stat
 
     call parser%parse('', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Uninitialized parser accepted input')) return
-    if (.not. check(fyajl_get_error(parser) == 'Parser error: Initialize the parser before supplying input.', &
-        fyajl_get_error(parser))) return
+    if (.not. check(parser%get_error() == 'Parser error: Initialize the parser before supplying input.', &
+        parser%get_error())) return
   end subroutine reject_uninitialized
 
   subroutine cancel_at_event (event, consumed, start)
@@ -483,10 +473,10 @@ contains
         'Canceled parser resumed')) return
     if (.not. check(parser%bytes_consumed() == 0, 'Canceled parser consumed bytes')) return
     location = decimal(start)
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'Validation error (line 1, byte column ' // location // ', byte ' // location // ')' &
         // lf // input // lf // repeat(' ', start - 1) // '^ ' // trim(callbacks%rejection), message)) return
-    if (.not. check(fyajl_get_error(parser, .false.) == callbacks%rejection, 'Incorrect brief cancellation message')) return
+    if (.not. check(parser%get_error(verbose=.false.) == callbacks%rejection, 'Incorrect brief cancellation message')) return
   end subroutine cancel_at_event
 
   subroutine cancel_at_completion ()
@@ -503,8 +493,8 @@ contains
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED .and. callbacks%events == 1, &
         'Cancellation at completion')) return
     if (.not. check(parser%bytes_consumed() == 2, 'Completion changed parse byte count')) return
-    if (.not. check(fyajl_get_error(parser) == 'Validation error (line 1, byte column 1, byte 1)' // lf // &
-        '42' // lf // '^ ' // trim(callbacks%rejection), fyajl_get_error(parser))) return
+    if (.not. check(parser%get_error() == 'Validation error (line 1, byte column 1, byte 1)' // lf // &
+        '42' // lf // '^ ' // trim(callbacks%rejection), parser%get_error())) return
   end subroutine cancel_at_completion
 
   subroutine cancel_without_explanation ()
@@ -518,9 +508,9 @@ contains
     call parser%init(callbacks)
     call parser%parse('{}', stat)
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Blank callback message did not cancel parsing')) return
-    if (.not. check(fyajl_get_error(parser, .false.) == 'Client canceled parsing.', fyajl_get_error(parser))) return
+    if (.not. check(parser%get_error(verbose=.false.) == 'Client canceled parsing.', parser%get_error())) return
     call parser%init(callbacks)
-    if (.not. check(fyajl_get_error(parser) == '', 'Parser initialization retained an old diagnostic')) return
+    if (.not. check(parser%get_error() == '', 'Parser initialization retained an old diagnostic')) return
     call parser%parse('{}', stat)
     if (.not. check_ok(parser, stat)) return
     call parser%complete_parse(stat)
@@ -553,7 +543,7 @@ contains
     call parser%init(callbacks)
     call parser%set_option(-1, stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unsupported option was accepted')) return
-    if (.not. check(fyajl_get_error(parser) == 'Parser error: Unsupported parser option.', fyajl_get_error(parser))) return
+    if (.not. check(parser%get_error() == 'Parser error: Unsupported parser option.', parser%get_error())) return
     call parser%init(callbacks)
     call parser%set_option(-1)
     call parser%parse('[]', stat)
@@ -860,10 +850,10 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%parse('oo, 3]}', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Malformed literal accepted')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(index(message, '(line 2, byte column 12, byte 15)') > 0, message)) return
     if (.not. check(index(message, lf // bs // 't"a":[1,2, foo, 3]}' // lf // repeat(' ', 12) // '^') > 0, message)) return
-    if (.not. check(index(fyajl_get_error(parser, .false.), lf) == 0, 'Brief diagnostic showed an excerpt')) return
+    if (.not. check(index(parser%get_error(verbose=.false.), lf) == 0, 'Brief diagnostic showed an excerpt')) return
   end subroutine diagnostic_crlf
 
   subroutine diagnostic_eof ()
@@ -878,7 +868,7 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%complete_parse(stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Truncated array accepted')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'JSON syntax error (line 1, byte column 4, byte 4)' // lf // '[1,' // lf // &
         '   ^ End of input. Expected a JSON value.', message)) return
   end subroutine diagnostic_eof
@@ -893,7 +883,7 @@ contains
     call parser%init(callbacks)
     call parser%parse('[1,]', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Trailing comma accepted by default')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'JSON syntax error (line 1, byte column 4, byte 4)' // lf // '[1,]' // lf // &
         '   ^ Expected a JSON value.', message)) return
   end subroutine diagnostic_grammar
@@ -908,7 +898,7 @@ contains
     call parser%init(callbacks)
     call parser%parse('"' // achar(0) // '"', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unescaped zero byte accepted')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(index(message, lf // '"' // bs // 'x00"' // lf // ' ^') > 0, message)) return
   end subroutine diagnostic_control
 
@@ -924,7 +914,7 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%parse('x4"', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Malformed Unicode escape accepted')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(index(message, 'hexadecimal digit') > 0 .and. index(message, ', byte 6)') > 0, message)) return
     if (.not. check(parser%bytes_consumed() == 0, 'Consumed an invalid hexadecimal digit')) return
   end subroutine diagnostic_escape
@@ -941,7 +931,7 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%parse(char(159) // char(191) // '"', stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Overlong UTF-8 accepted across buffers')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'JSON syntax error (line 1, byte column 3, byte 3)' // lf // &
         '"' // bs // 'xE0' // bs // 'x9F' // bs // 'xBF"' // lf // &
         '     ^ Invalid UTF-8 continuation byte in JSON string.', message)) return
@@ -963,7 +953,7 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%parse(second, stat)
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Number callback did not cancel parsing')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'Validation error (line 1, byte column 13, byte 13)' // lf // first // second // &
         lf // repeat(' ', 9) // '^ ' // trim(callbacks%rejection), message)) return
   end subroutine diagnostic_utf8_width
@@ -979,7 +969,7 @@ contains
     call parser%init(callbacks)
     call parser%parse('["e' // achar(204) // achar(129) // source_tail, stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Trailing comma accepted by default')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'JSON syntax error (line 1, byte column 38, byte 38)' // lf // '...' // source_tail // &
         lf // repeat(' ', 35) // '^ Expected a JSON value.', message)) return
   end subroutine diagnostic_utf8_clip_left
@@ -1002,7 +992,7 @@ contains
       if (.not. check_ok(parser, stat)) return
       call parser%parse('"', stat)
       if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Long token was accepted')) return
-      message = fyajl_get_error(parser)
+      message = parser%get_error()
       if (.not. check(message == 'Validation error (line 1, byte column 1, byte 1)' // lf // prefix // '...' // &
           lf // '^ ' // trim(callbacks%rejection), message)) return
     end do
@@ -1020,7 +1010,7 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%complete_parse(stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Long overflowing integer accepted')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'Parser error (line 1, byte column 1, byte 1)' // lf // repeat('9', 64) // '...' // &
         lf // '^ Integer outside signed 64-bit range.', message)) return
     if (.not. check(callbacks%events == 0, 'Out-of-range number reached a callback')) return
@@ -1041,7 +1031,7 @@ contains
     call parser%parse(['1', '}'], stat)
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Split token was accepted')) return
     if (.not. check(parser%bytes_consumed() == 1, 'Cancellation consumed the number delimiter')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'Validation error (line 1, byte column 15, byte 15)' // lf // '{"max_steps": -1}' // &
         lf // repeat(' ', 14) // '^ max_steps must be positive', message)) return
   end subroutine diagnostic_split_rejection
@@ -1059,7 +1049,7 @@ contains
     if (.not. check_ok(parser, stat)) return
     call parser%parse('"', stat)
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Long token was accepted')) return
-    message = fyajl_get_error(parser)
+    message = parser%get_error()
     if (.not. check(message == 'Validation error (line 1, byte column 26, byte 26)' // lf // &
         '...' // repeat(bs // 't', 16) // '"' // repeat('x', 63) // '...' // lf // &
         repeat(' ', 35) // '^ ' // trim(callbacks%rejection), message)) return
@@ -1142,7 +1132,7 @@ contains
     call parser%init(callbacks)
     call parser%parse(repeat('[', 4097), stat)
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'Parser accepted nesting past its depth limit')) return
-    if (.not. check(index(fyajl_get_error(parser), 'nesting depth') > 0, 'Missing depth limit diagnostic')) return
+    if (.not. check(index(parser%get_error(), 'nesting depth') > 0, 'Missing depth limit diagnostic')) return
   end subroutine too_deep
 
   subroutine restore_ieee_state ()

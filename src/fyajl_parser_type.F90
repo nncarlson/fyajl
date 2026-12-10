@@ -54,7 +54,7 @@ module fyajl_parser_type
   end interface
 
   integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2
-  public :: fyajl_get_error, fyajl_status_to_string, fyajl_get_version
+  public :: fyajl_get_version
 
   integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_ALLOW_TRAILING_GARBAGE = 4, &
       FYAJL_ALLOW_MULTIPLE_DOCUMENTS = 8, FYAJL_ALLOW_PARTIAL_DOCUMENT = 16, FYAJL_ALLOW_BANG_COMMENTS = 32, &
@@ -150,7 +150,7 @@ module fyajl_parser_type
     type(source_excerpt) :: saved_token_excerpt
     type(parser_diagnostic) :: diagnostic
   contains
-    procedure :: init, complete_parse, set_option, unset_option, bytes_consumed
+    procedure :: init, complete_parse, set_option, unset_option, bytes_consumed, get_error
     procedure, private :: parse_string, parse_array
     generic :: parse => parse_string, parse_array
   end type
@@ -372,7 +372,7 @@ contains
   end subroutine complete_parse
 
   ! Map parser states to public status codes. Both active and completed map
-  ! to FYAJL_STATUS_OK. FYAJL_GET_ERROR provides the input-specific diagnostic.
+  ! to FYAJL_STATUS_OK. GET_ERROR provides the input-specific diagnostic.
 
   integer function current_status(this) result(stat)
     class(fyajl_parser), intent(in) :: this
@@ -383,21 +383,6 @@ contains
       stat = FYAJL_STATUS_CLIENT_CANCELED
     case default
       stat = FYAJL_STATUS_ERROR
-    end select
-  end function
-
-  function fyajl_status_to_string(code) result(string)
-    integer, intent(in) :: code
-    character(:), allocatable :: string
-    select case (code)
-    case (FYAJL_STATUS_OK)
-      string = 'ok'
-    case (FYAJL_STATUS_CLIENT_CANCELED)
-      string = 'client canceled parsing'
-    case (FYAJL_STATUS_ERROR)
-      string = 'parse error'
-    case default
-      string = 'unknown status'
     end select
   end function
 
@@ -689,13 +674,13 @@ contains
   ! Return an empty string when there is no diagnostic. By default, include
   ! the category and any source context. Set VERBOSE to .false. to return
   ! only the explanation.
-  function fyajl_get_error(this, verbose) result(string)
+  function get_error(this, verbose) result(string)
     class(fyajl_parser), intent(in) :: this
     logical, intent(in), optional :: verbose
     character(:), allocatable :: string
 
     string = this%diagnostic%format(verbose)
-  end function fyajl_get_error
+  end function get_error
 
   function format_diagnostic(this, verbose) result(string)
     class(parser_diagnostic), intent(in) :: this

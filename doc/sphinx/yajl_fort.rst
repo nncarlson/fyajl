@@ -17,8 +17,8 @@ Synopsis
 
 Derived types
   ``fyajl_callbacks`` (abstract), ``fyajl_parser``
-Functions
-  ``fyajl_get_error``, ``fyajl_status_to_string``, ``fyajl_get_version``
+Module function
+  ``fyajl_get_version``
 Parameters
   * kind:
     ``FYAJL_INTEGER_KIND``,
@@ -215,9 +215,8 @@ fYAJL 1.x, replace ``type(fyajl_status)`` declarations with ``integer``.
 ``FYAJL_STATUS_ERROR`` (``2``)
   The parser encountered an error.
 
-``fyajl_status_to_string(stat)`` describes a status code. Use
-``fyajl_get_error(parser)`` for the diagnostic. It returns a single string
-suitable for the application to print. The first line identifies a
+Use ``parser%get_error()`` to get a diagnostic string for the application
+to print. The first line identifies a
 ``JSON syntax error``, ``Validation error`` from a callback, or ``Parser error``
 such as a numeric conversion or resource failure.
 
@@ -234,8 +233,9 @@ widths may render differently. API usage errors give the category and
 explanation on a single line.
 
 Pass ``verbose=.false.`` for just the explanation. When migrating from
-fYAJL 1.x, remove the third argument from calls to ``fyajl_get_error``.
-The parser retains the source context.
+fYAJL 1.x, replace ``fyajl_get_error(parser)`` with ``parser%get_error()``.
+The parser retains the source context, so the method takes only the
+optional ``verbose`` argument.
 
 Parsing options
 ---------------
