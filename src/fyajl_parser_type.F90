@@ -10,8 +10,6 @@ module fyajl_parser_type
   implicit none
   private
 
-  integer, parameter, public :: FYAJL_INTEGER_KIND = int64, FYAJL_REAL_KIND = real64
-
   type, abstract, public :: fyajl_callbacks
   contains
     procedure(cb_no_args), deferred :: start_map, end_map, null_value, start_array, end_array
@@ -28,15 +26,15 @@ module fyajl_parser_type
       character(:), allocatable, intent(out) :: message
     end subroutine
     subroutine cb_integer (this, value, message)
-      import fyajl_callbacks, FYAJL_INTEGER_KIND
+      import fyajl_callbacks, int64
       class(fyajl_callbacks) :: this
-      integer(FYAJL_INTEGER_KIND), intent(in) :: value
+      integer(int64), intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
     subroutine cb_double (this, value, message)
-      import fyajl_callbacks, FYAJL_REAL_KIND
+      import fyajl_callbacks, real64
       class(fyajl_callbacks) :: this
-      real(FYAJL_REAL_KIND), intent(in) :: value
+      real(real64), intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
     subroutine cb_logical (this, value, message)
@@ -530,8 +528,8 @@ contains
 
     integer :: ios, i, byte_code
     character(:), allocatable :: message
-    integer(FYAJL_INTEGER_KIND) :: integer_value
-    real(FYAJL_REAL_KIND) :: real_value
+    integer(int64) :: integer_value
+    real(real64) :: real_value
 
     select case (token)
     case (map_open)
@@ -597,7 +595,7 @@ contains
         ieee_support_halting, ieee_set_halting_mode, ieee_overflow, ieee_underflow, ieee_inexact
 
     character(*), intent(in) :: text
-    real(FYAJL_REAL_KIND), intent(out) :: value
+    real(real64), intent(out) :: value
     integer, intent(out) :: ios
 
     type(ieee_status_type) :: saved

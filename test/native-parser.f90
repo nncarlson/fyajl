@@ -1,4 +1,5 @@
 module parser_test_callbacks
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   use fyajl_parser_type
   implicit none
 
@@ -68,7 +69,7 @@ contains
 
   subroutine integer_value (this, value, message)
     class(recorder) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     character(24) :: number
 
@@ -82,16 +83,16 @@ contains
 
   subroutine double_value (this, value, message)
     class(recorder) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+    real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     call record(this, real_event(value), message)
   end subroutine double_value
 
   function real_event (value) result(event)
-    real(FYAJL_REAL_KIND), intent(in) :: value
+    real(real64), intent(in) :: value
     character(17) :: event
 
-    write(event, '("R",z16.16)') transfer(value, 0_FYAJL_INTEGER_KIND)
+    write(event, '("R",z16.16)') transfer(value, 0_int64)
   end function real_event
 
   subroutine map_key (this, value, message)
@@ -111,7 +112,7 @@ contains
 end module parser_test_callbacks
 
 program native_parser_test
-  use, intrinsic :: iso_fortran_env, only: output_unit
+  use, intrinsic :: iso_fortran_env, only: output_unit, real64
   use fyajl_parser_type
   use parser_test_callbacks, only: recorder, real_event
   implicit none
@@ -242,14 +243,14 @@ contains
     call verify_partitions('grammar / nested objects and arrays, escapes, and all callback types', &
         '{"a": [0,-1,3.5,1e2,true,false,null,{},[],""],"a":' // quoted // &
         '," ": "a  ","": "b"}', &
-        '{|Ka|[|I0|I-1|' // real_event(3.5_FYAJL_REAL_KIND) // '|' // real_event(100.0_FYAJL_REAL_KIND) // &
+        '{|Ka|[|I0|I-1|' // real_event(3.5_real64) // '|' // real_event(100.0_real64) // &
         '|true|false|null|{|}|[|]|S|]|Ka|S' // decoded // '|K |Sa  |K|Sb|}|')
     call verify_partitions('grammar / top-level integer', '42', 'I42|')
     call verify_partitions('grammar / top-level null', 'null', 'null|')
     call verify_partitions('grammar / top-level true', 'true', 'true|')
     call verify_partitions('grammar / top-level false', 'false', 'false|')
     call verify_partitions('grammar / top-level empty string', '""', 'S|')
-    call verify_partitions('numbers / real underflow to zero', '1e-999', real_event(0.0_FYAJL_REAL_KIND) // '|')
+    call verify_partitions('numbers / real underflow to zero', '1e-999', real_event(0.0_real64) // '|')
     call verify_partitions('numbers / signed integer bounds', '[-9223372036854775808,9223372036854775807]', &
         '[|I-9223372036854775808|I9223372036854775807|]|')
     call verify_partitions('numbers / positive integer overflow', '9223372036854775808')
@@ -282,15 +283,15 @@ contains
     call verify_partitions('options / trailing comma in an empty object', '{,}', options=[trailing])
     call verify_partitions('options / trailing comma without an object value', '{"a":,}', options=[trailing])
     call verify_partitions('options / leading decimal point with sign and exponent', &
-        '[.5,-.5,.5e-3]', '[|' // real_event(0.5_FYAJL_REAL_KIND) // '|' // &
-        real_event(-0.5_FYAJL_REAL_KIND) // '|' // real_event(0.0005_FYAJL_REAL_KIND) // '|]|', [point])
+        '[.5,-.5,.5e-3]', '[|' // real_event(0.5_real64) // '|' // &
+        real_event(-0.5_real64) // '|' // real_event(0.0005_real64) // '|]|', [point])
     call verify_partitions('options / leading decimal point requires a digit', '.', options=[point])
     call verify_partitions('options / signed leading decimal point requires a digit', '-.', options=[point])
     call verify_partitions('options / leading decimal point option still rejects 5.', '5.', options=[point])
     call verify_partitions('options / leading decimal point option still rejects +.5', '+.5', options=[point])
     call verify_partitions('options / comments, leading decimal point, and trailing comma together', &
         '[/*start*/ .5, !last' // cr // lf // '] // EOF', &
-        '[|' // real_event(0.5_FYAJL_REAL_KIND) // '|]|', [comments, bang, trailing, point])
+        '[|' // real_event(0.5_real64) // '|]|', [comments, bang, trailing, point])
     block
       integer :: i
       do i = 1, size(malformed)
@@ -603,7 +604,7 @@ contains
     call verify_trailing_garbage('options / trailing garbage after a literal', 'true', 'x', 'true|')
     call verify_trailing_garbage('options / trailing garbage after an integer', '42', 'x', 'I42|')
     call verify_trailing_garbage('options / trailing garbage after a real', &
-        '1.25e2', 'x', real_event(125.0_FYAJL_REAL_KIND) // '|')
+        '1.25e2', 'x', real_event(125.0_real64) // '|')
     call verify_trailing_garbage('options / trailing garbage option with no suffix', '42', '', 'I42|')
     call verify_partitions('options / trailing garbage cannot hide an invalid literal in an array', &
         '[truex]', options=[garbage])

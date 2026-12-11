@@ -10,16 +10,16 @@
 
 module grid_config_reader
 
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   use config_example, only: example_callbacks
-  use fyajl_parser_type, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND
   implicit none
   private
 
   integer, parameter :: cells_key = 1, spacing_key = 2
 
   type :: grid_config
-    integer(FYAJL_INTEGER_KIND) :: cells(2) = 0
-    real(FYAJL_REAL_KIND) :: spacing = 0
+    integer(int64) :: cells(2) = 0
+    real(real64) :: spacing = 0
   end type
 
   type, extends(example_callbacks), public :: grid_config_callbacks
@@ -104,10 +104,10 @@ contains
 
   subroutine integer_value(this, value, message)
     class(grid_config_callbacks) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (.not. this%in_cells) then
-      call this%double_value(real(value, FYAJL_REAL_KIND), message)
+      call this%double_value(real(value, real64), message)
       return
     end if
     if (this%ncells == size(this%config%cells)) then
@@ -124,7 +124,7 @@ contains
 
   subroutine double_value(this, value, message)
     class(grid_config_callbacks) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+    real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (this%in_cells) then
       message = 'cells must contain integers'

@@ -10,16 +10,16 @@
 
 module run_config_reader
 
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   use config_example, only: example_callbacks
-  use fyajl_parser_type, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND
   implicit none
   private
 
   integer, parameter :: steps_key = 1, tolerance_key = 2, verbose_key = 3
 
   type :: run_config
-    integer(FYAJL_INTEGER_KIND) :: max_steps = 0
-    real(FYAJL_REAL_KIND) :: tolerance = 0
+    integer(int64) :: max_steps = 0
+    real(real64) :: tolerance = 0
     logical :: verbose = .false.
   end type
 
@@ -86,7 +86,7 @@ contains
 
   subroutine integer_value(this, value, message)
     class(run_config_callbacks) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     select case (this%key)
     case (steps_key)
@@ -96,7 +96,7 @@ contains
       end if
       this%config%max_steps = value
     case (tolerance_key)
-      call this%double_value(real(value, FYAJL_REAL_KIND), message)
+      call this%double_value(real(value, real64), message)
     case default
       message = 'an integer is only valid for max_steps or tolerance'
     end select
@@ -104,7 +104,7 @@ contains
 
   subroutine double_value(this, value, message)
     class(run_config_callbacks) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+    real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (this%key /= tolerance_key) then
       message = 'a real number is only valid for tolerance'

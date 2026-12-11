@@ -20,9 +20,6 @@ Derived types
 Module function
   ``fyajl_get_version``
 Parameters
-  * kind:
-    ``FYAJL_INTEGER_KIND``,
-    ``FYAJL_REAL_KIND``
   * parser return:
     ``FYAJL_STATUS_OK``,
     ``FYAJL_STATUS_ERROR``,
@@ -82,7 +79,8 @@ application-defined context between events.
 
 Application code extends this type, adding the desired context data
 components and implementing the deferred callback subroutines. Each
-subroutine takes a final ``message`` argument.
+subroutine takes a final ``message`` argument. Import ``int64`` and
+``real64`` from ``iso_fortran_env`` for the numeric callbacks.
 
 .. code-block:: fortran
 
@@ -93,13 +91,13 @@ subroutine takes a final ``message`` argument.
 
    subroutine cb_integer(this, value, message)
      class(fyajl_callbacks) :: this
-     integer(FYAJL_INTEGER_KIND), intent(in) :: value
+     integer(int64), intent(in) :: value
      character(:), allocatable, intent(out) :: message
    end subroutine
 
    subroutine cb_double(this, value, message)
      class(fyajl_callbacks) :: this
-     real(FYAJL_REAL_KIND), intent(in) :: value
+     real(real64), intent(in) :: value
      character(:), allocatable, intent(out) :: message
    end subroutine
 
@@ -125,8 +123,7 @@ in the message with spaces so the explanation stays on one line.
 To migrate from fYAJL 1.x, change ``use yajl_fort`` to
 ``use fyajl_parser_type``. Replace each integer-returning callback with a
 subroutine and replace the terminate return value with a message assignment.
-Already delivered events remain in effect. ``FYAJL_INTEGER_KIND`` and
-``FYAJL_REAL_KIND`` are ``int64`` and ``real64`` from ``iso_fortran_env``.
+Already delivered events remain in effect.
 
 :``start_map``:
     called when a ``{`` is parsed, marking the start of an *object*

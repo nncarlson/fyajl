@@ -9,8 +9,8 @@
 
 module probe_config_reader
 
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   use config_example, only: example_callbacks
-  use fyajl_parser_type, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND
   implicit none
   private
 
@@ -18,7 +18,7 @@ module probe_config_reader
 
   type :: probe_config
     character(:), allocatable :: name
-    real(FYAJL_REAL_KIND) :: x = 0
+    real(real64) :: x = 0
   end type
 
   type, extends(example_callbacks), public :: probe_config_callbacks
@@ -125,14 +125,14 @@ contains
 
   subroutine integer_value(this, value, message)
     class(probe_config_callbacks) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
-    call this%double_value(real(value, FYAJL_REAL_KIND), message)
+    call this%double_value(real(value, real64), message)
   end subroutine integer_value
 
   subroutine double_value(this, value, message)
     class(probe_config_callbacks) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+    real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (.not. this%in_probe .or. this%key /= x_key) then
       message = 'a number is only valid for a probe position x'

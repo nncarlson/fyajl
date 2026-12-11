@@ -9,7 +9,7 @@
 
 module config_example
 
-  use, intrinsic :: iso_fortran_env, only: error_unit, iostat_end
+  use, intrinsic :: iso_fortran_env, only: error_unit, iostat_end, int64, real64
   use fyajl_parser_type
   implicit none
   private
@@ -67,14 +67,14 @@ contains
 
   subroutine unexpected_integer(this, value, message)
     class(example_callbacks) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+    integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected integer'
   end subroutine unexpected_integer
 
   subroutine unexpected_real(this, value, message)
     class(example_callbacks) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+    real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected real number'
   end subroutine unexpected_real
