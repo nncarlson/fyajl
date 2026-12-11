@@ -58,6 +58,8 @@ module fyajl_parser_type
   integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_STOP_AFTER_DOCUMENT = 4, &
       FYAJL_ALLOW_BANG_COMMENTS = 32, &
       FYAJL_ALLOW_TRAILING_COMMAS = 64, FYAJL_ALLOW_LEADING_DECIMAL_POINT = 128
+  integer, parameter :: known_options = iany([FYAJL_ALLOW_COMMENTS, FYAJL_DONT_VALIDATE_STRINGS, &
+      FYAJL_STOP_AFTER_DOCUMENT, FYAJL_ALLOW_BANG_COMMENTS, FYAJL_ALLOW_TRAILING_COMMAS, FYAJL_ALLOW_LEADING_DECIMAL_POINT])
 
   integer, parameter :: uninitialized = 0, active = 1, completed = 2, failed = 3, canceled = 4
   integer, parameter :: syntax_error = 1, parser_error = 2, validation_error = 3
@@ -135,7 +137,7 @@ module fyajl_parser_type
     private
     class(fyajl_callbacks), pointer :: callbacks => null()
     integer :: state = uninitialized
-    logical :: started = .false., allow_trailing_commas = .false.
+    logical :: allow_trailing_commas = .false.
     logical :: stop_after_document = .false.
     type(scanner) :: lexer
     integer :: root = root_value
@@ -148,7 +150,7 @@ module fyajl_parser_type
     type(source_excerpt) :: saved_token_excerpt
     type(parser_diagnostic) :: diagnostic
   contains
-    procedure :: init, complete_parse, set_option, unset_option, bytes_consumed, get_error
+    procedure :: init, complete_parse, bytes_consumed, get_error
     procedure, private :: parse_string, parse_array
     generic :: parse => parse_string, parse_array
   end type
@@ -161,63 +163,26 @@ contains
     string = 'development'
   end function fyajl_get_version
 
-  subroutine init(this, callbacks)
+  subroutine init(this, callbacks, options)
     class(fyajl_parser), intent(out) :: this
     class(fyajl_callbacks), intent(in), target :: callbacks
+    integer, intent(in), optional :: options
+
     this%callbacks => callbacks
     this%state = active
-  end subroutine
-
-  subroutine set_option(this, option, stat)
-    class(fyajl_parser), intent(inout) :: this
-    integer, intent(in) :: option
-    integer, intent(out), optional :: stat
-    call configure(this, option, .true., stat)
-  end subroutine
-
-  subroutine unset_option(this, option, stat)
-    class(fyajl_parser), intent(inout) :: this
-    integer, intent(in) :: option
-    integer, intent(out), optional :: stat
-    call configure(this, option, .false., stat)
-  end subroutine
-
-  subroutine configure(this, option, enable, stat)
-
-    class(fyajl_parser), intent(inout) :: this
-    integer, intent(in) :: option
-    logical, intent(in) :: enable
-    integer, intent(out), optional :: stat
-
-    if (present(stat)) stat = FYAJL_STATUS_ERROR
-    if (this%state == failed .or. this%state == canceled) return
-    if (this%state == uninitialized) then
-      call fail(this, 'Initialize the parser before configuring it.')
-    else if (this%state /= active .or. this%started) then
-      call fail(this, 'Set parser options before supplying input.')
-    else
-      select case (option)
-      case (FYAJL_ALLOW_COMMENTS)
-        this%lexer%allow_comments = enable
-      case (FYAJL_DONT_VALIDATE_STRINGS)
-        this%lexer%validate_utf8 = .not. enable
-      case (FYAJL_STOP_AFTER_DOCUMENT)
-        this%stop_after_document = enable
-      case (FYAJL_ALLOW_BANG_COMMENTS)
-        this%lexer%allow_bang_comments = enable
-      case (FYAJL_ALLOW_TRAILING_COMMAS)
-        this%allow_trailing_commas = enable
-      case (FYAJL_ALLOW_LEADING_DECIMAL_POINT)
-        this%lexer%allow_leading_point = enable
-      case default
-        call fail(this, 'Unsupported parser option.')
-      end select
-    end if
-    if (this%state == active .and. present(stat)) then
-      stat = FYAJL_STATUS_OK
+    if (.not. present(options)) return
+    if (iand(options, not(known_options)) /= 0) then
+      call fail(this, 'Unsupported parser option bits.')
+      return
     end if
 
-  end subroutine configure
+    this%lexer%allow_comments = iand(options, FYAJL_ALLOW_COMMENTS) /= 0
+    this%lexer%validate_utf8 = iand(options, FYAJL_DONT_VALIDATE_STRINGS) == 0
+    this%stop_after_document = iand(options, FYAJL_STOP_AFTER_DOCUMENT) /= 0
+    this%lexer%allow_bang_comments = iand(options, FYAJL_ALLOW_BANG_COMMENTS) /= 0
+    this%allow_trailing_commas = iand(options, FYAJL_ALLOW_TRAILING_COMMAS) /= 0
+    this%lexer%allow_leading_point = iand(options, FYAJL_ALLOW_LEADING_DECIMAL_POINT) /= 0
+  end subroutine init
 
   subroutine parse_string(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
@@ -278,8 +243,6 @@ contains
     else if (length > huge(this%position%byte) - this%position%byte) then
       call fail(this, 'Input exceeds the source position range.', this%position)
     end if
-
-    if (length > 0) this%started = .true.  ! disable parser option changes
 
     ! Scan the buffer one byte at a time. Advance only when SCAN_BYTE
     ! consumes the byte, so a delimiter that completes a token can be

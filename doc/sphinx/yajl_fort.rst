@@ -190,8 +190,7 @@ final bare number or literal. By default, successful completion requires
 exactly one complete value followed only by JSON whitespace. The parser
 checks for trailing input in the same chunk and in later chunks. Repeated
 completion returns the same terminal status. Call ``init`` before starting
-another document after completion, error, or cancellation. Initialization
-also resets all options.
+another document after completion, error, or cancellation.
 
 ``parser%bytes_consumed()`` gives the number of bytes accepted by the scanner
 in the latest ``parse`` call. It includes recognized bytes that led to grammar
@@ -244,17 +243,21 @@ optional ``verbose`` argument.
 Parsing options
 ---------------
 
-Configure each parser after initialization and before its first nonempty
-input buffer.
+Pass the complete options mask as the optional default integer ``options``
+argument to ``init``. Combine flags with ``ior`` or ``iany``.
 
 .. code-block:: fortran
 
-   call parser%set_option(option, stat)
-   call parser%unset_option(option, stat)
+   integer :: flags
 
-All extensions default to off. The optional ``stat`` argument reports the
-configuration status. An unsupported option or a late configuration call
-puts the parser in the error state, including when ``stat`` is omitted.
+   flags = ior(FYAJL_STOP_AFTER_DOCUMENT, FYAJL_ALLOW_COMMENTS)
+   call parser%init(callbacks, options=flags)
+
+Omit ``options`` or pass zero for strict JSON with UTF-8 validation.
+Every call to ``init`` sets a new configuration. If the mask contains
+unsupported bits, ``init`` records a parser error. Use ``get_error()``
+to read the diagnostic. The next ``parse`` or ``complete_parse`` call
+returns ``FYAJL_STATUS_ERROR``.
 
 ``FYAJL_ALLOW_COMMENTS``
   Permit ``//`` line comments and non-nested ``/* ... */`` block comments.
@@ -281,8 +284,8 @@ puts the parser in the error state, including when ``stat`` is omitted.
 
   To parse a successive document, save the consumed-byte count and skip
   JSON whitespace in the remaining input. When the next document begins,
-  initialize the parser with the appropriate callback storage and set
-  the option again before passing its input to ``parse``.
+  initialize the parser with the appropriate callback storage and options
+  mask before passing its input to ``parse``.
 ``FYAJL_ALLOW_TRAILING_COMMAS``
   Permit one final comma in a nonempty array or object, such as ``[1,]``.
 ``FYAJL_ALLOW_LEADING_DECIMAL_POINT``

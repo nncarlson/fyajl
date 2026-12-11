@@ -261,38 +261,38 @@ contains
     call verify_partitions('strings / unescaped newline', '"a' // lf // '"')
     call verify_partitions('grammar / two array elements', '[1,2]', '[|I1|I2|]|')
     call verify_partitions('options / comment markers inside strings', &
-        '["//","/*","!"]', '[|S//|S/*|S!|]|', [comments, bang])
+        '["//","/*","!"]', '[|S//|S/*|S!|]|', ior(comments, bang))
     call verify_partitions('options / line and block comments before a value', &
-        '// a' // cr // lf // '/* b **/ 42', 'I42|', [comments])
+        '// a' // cr // lf // '/* b **/ 42', 'I42|', comments)
     call verify_partitions('options / bang comments, including CR', &
-        '!start' // cr // 'true', 'true|', [bang])
-    call verify_partitions('options / comments alone do not form a document', '// EOF', options=[comments])
-    call verify_partitions('options / trailing slash comment is rejected', '42 // EOF', options=[comments])
-    call verify_partitions('options / trailing bang comment is rejected', 'true !EOF', options=[bang])
-    call verify_partitions('options / comment does not replace a comma', '[1/* comment */ 2]', options=[comments])
-    call verify_partitions('options / comment does not join a split number', '[1/* comment */e2]', options=[comments])
-    call verify_partitions('options / comment does not join a split literal', '[tr/* comment */ue]', options=[comments])
-    call verify_partitions('options / unterminated block comment', '[42/* unterminated *', options=[comments])
-    call verify_partitions('options / slash at end of input', '[42/', options=[comments])
-    call verify_partitions('options / invalid slash comment opener', '[42/ ', options=[comments])
-    call verify_partitions('options / slash comments do not enable bang comments', '42!x', options=[comments])
-    call verify_partitions('options / bang comments do not enable slash comments', '42//x', options=[bang])
+        '!start' // cr // 'true', 'true|', bang)
+    call verify_partitions('options / comments alone do not form a document', '// EOF', options=comments)
+    call verify_partitions('options / trailing slash comment is rejected', '42 // EOF', options=comments)
+    call verify_partitions('options / trailing bang comment is rejected', 'true !EOF', options=bang)
+    call verify_partitions('options / comment does not replace a comma', '[1/* comment */ 2]', options=comments)
+    call verify_partitions('options / comment does not join a split number', '[1/* comment */e2]', options=comments)
+    call verify_partitions('options / comment does not join a split literal', '[tr/* comment */ue]', options=comments)
+    call verify_partitions('options / unterminated block comment', '[42/* unterminated *', options=comments)
+    call verify_partitions('options / slash at end of input', '[42/', options=comments)
+    call verify_partitions('options / invalid slash comment opener', '[42/ ', options=comments)
+    call verify_partitions('options / slash comments do not enable bang comments', '!x' // lf // '42', options=comments)
+    call verify_partitions('options / bang comments do not enable slash comments', '//x' // lf // '42', options=bang)
     call verify_partitions('options / trailing commas in arrays and objects', &
-        '[1,{"x":2,},]', '[|I1|{|Kx|I2|}|]|', [trailing])
-    call verify_partitions('options / trailing comma in an empty array', '[,]', options=[trailing])
-    call verify_partitions('options / two trailing commas', '[1,,]', options=[trailing])
-    call verify_partitions('options / trailing comma in an empty object', '{,}', options=[trailing])
-    call verify_partitions('options / trailing comma without an object value', '{"a":,}', options=[trailing])
+        '[1,{"x":2,},]', '[|I1|{|Kx|I2|}|]|', trailing)
+    call verify_partitions('options / trailing comma in an empty array', '[,]', options=trailing)
+    call verify_partitions('options / two trailing commas', '[1,,]', options=trailing)
+    call verify_partitions('options / trailing comma in an empty object', '{,}', options=trailing)
+    call verify_partitions('options / trailing comma without an object value', '{"a":,}', options=trailing)
     call verify_partitions('options / leading decimal point with sign and exponent', &
         '[.5,-.5,.5e-3]', '[|' // real_event(0.5_real64) // '|' // &
-        real_event(-0.5_real64) // '|' // real_event(0.0005_real64) // '|]|', [point])
-    call verify_partitions('options / leading decimal point requires a digit', '.', options=[point])
-    call verify_partitions('options / signed leading decimal point requires a digit', '-.', options=[point])
-    call verify_partitions('options / leading decimal point option still rejects 5.', '5.', options=[point])
-    call verify_partitions('options / leading decimal point option still rejects +.5', '+.5', options=[point])
+        real_event(-0.5_real64) // '|' // real_event(0.0005_real64) // '|]|', point)
+    call verify_partitions('options / leading decimal point requires a digit', '.', options=point)
+    call verify_partitions('options / signed leading decimal point requires a digit', '-.', options=point)
+    call verify_partitions('options / leading decimal point option still rejects 5.', '5.', options=point)
+    call verify_partitions('options / leading decimal point option still rejects +.5', '+.5', options=point)
     call verify_partitions('options / comments, leading decimal point, and trailing comma together', &
         '[/*start*/ .5, !last' // cr // lf // ']', &
-        '[|' // real_event(0.5_real64) // '|]|', [comments, bang, trailing, point])
+        '[|' // real_event(0.5_real64) // '|]|', iany([comments, bang, trailing, point]))
     block
       integer :: i
       do i = 1, size(malformed)
@@ -304,7 +304,7 @@ contains
   subroutine verify_partitions (name, input, expected, options)
     character(*), intent(in) :: name, input
     character(*), intent(in), optional :: expected
-    integer, intent(in), optional :: options(:)
+    integer, intent(in), optional :: options
 
     call check_partitions(input, expected, options)
     call report_case(name)
@@ -313,7 +313,7 @@ contains
   subroutine check_partitions (input, expected, options)
     character(*), intent(in) :: input
     character(*), intent(in), optional :: expected
-    integer, intent(in), optional :: options(:)
+    integer, intent(in), optional :: options
     character(:), allocatable :: reference
     integer :: split, i, j, p, seed
     integer :: sizes(len(input))
@@ -365,7 +365,7 @@ contains
     character(*), intent(in) :: input, reference, context
     integer, intent(in) :: partition(:)
     logical, intent(in) :: valid
-    integer, intent(in), optional :: options(:)
+    integer, intent(in), optional :: options
     character(:), allocatable :: trace
 
     call partition_trace(input, partition, trace, valid, options)
@@ -379,20 +379,14 @@ contains
     integer, intent(in) :: sizes(:)
     character(:), allocatable, intent(out) :: trace
     logical, intent(in) :: valid
-    integer, intent(in), optional :: options(:)
+    integer, intent(in), optional :: options
     type(fyajl_parser) :: parser
     type(recorder), target :: callbacks
     integer :: stat
     integer :: i, start, finish
 
     callbacks%trace = ''
-    call parser%init(callbacks)
-    if (present(options)) then
-      do i = 1, size(options)
-        call parser%set_option(options(i), stat)
-        if (.not. check_ok(parser, stat)) return
-      end do
-    end if
+    call parser%init(callbacks, options=options)
 
     stat = FYAJL_STATUS_OK
     start = 1
@@ -434,12 +428,10 @@ contains
     call report_case('lifecycle / cancel during completion')
     call cancel_without_explanation()
     call report_case('lifecycle / blank cancellation message and parser reset')
-    call unset_comments()
-    call report_case('options / configure after an empty buffer and unset comments')
+    call reset_options()
+    call report_case('options / copy the mask and restore strict defaults with zero')
     call unsupported_option()
-    call report_case('options / unsupported option with and without a status argument')
-    call late_option()
-    call report_case('options / reject configuration after parsing starts')
+    call report_case('options / reject a mask with an unsupported bit')
     call interleave_and_copy()
     call report_case('lifecycle / interleaved parsers, assignment, and repeated completion')
   end subroutine status_tests
@@ -520,51 +512,44 @@ contains
     if (.not. check_ok(parser, stat)) return
   end subroutine cancel_without_explanation
 
-  subroutine unset_comments ()
+  subroutine reset_options ()
     type(fyajl_parser) :: parser
-    integer :: stat
+    integer :: stat, flags
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
-    call parser%init(callbacks)
-    call parser%parse('', stat)
-    if (.not. check_ok(parser, stat)) return
-    call parser%set_option(comments, stat)
-    if (.not. check_ok(parser, stat)) return
-    call parser%unset_option(comments, stat)
-    if (.not. check_ok(parser, stat)) return
-    call parser%parse('/*x*/42', stat)
-    if (.not. check(stat == FYAJL_STATUS_ERROR, 'unset_option had no effect')) return
-  end subroutine unset_comments
+    flags = ior(comments, stop_at_document)
+    call parser%init(callbacks, options=flags)
+    flags = 0
+    call parser%parse('/*x*/[] tail', stat)
+    if (.not. check(stat == FYAJL_STATUS_DONE, 'Changing the mask affected an initialized parser')) return
+    if (.not. check(parser%bytes_consumed() == 7, 'The parser consumed bytes after the document')) return
+
+    call parser%init(callbacks, options=flags)
+    call parser%parse('/*x*/[]', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'A zero mask did not restore strict JSON')) return
+  end subroutine reset_options
 
   subroutine unsupported_option ()
     type(fyajl_parser) :: parser
     integer :: stat
+    integer, parameter :: unsupported_bit = ibset(0, bit_size(0) - 1)
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
-    call parser%init(callbacks)
-    call parser%set_option(-1, stat)
-    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unsupported option was accepted')) return
-    if (.not. check(parser%get_error() == 'Parser error: Unsupported parser option.', parser%get_error())) return
-    call parser%init(callbacks)
-    call parser%set_option(-1)
+    call parser%init(callbacks, options=ior(comments, unsupported_bit))
+    if (.not. check(parser%get_error() == 'Parser error: Unsupported parser option bits.', parser%get_error())) return
     call parser%parse('[]', stat)
-    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unchecked unsupported option did not produce a parser error')) return
-  end subroutine unsupported_option
-
-  subroutine late_option ()
-    type(fyajl_parser) :: parser
-    integer :: stat
-    type(recorder), target :: callbacks
-
-    callbacks%trace = ''
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unsupported option bit was accepted')) return
+    if (.not. check(parser%bytes_consumed() == 0 .and. callbacks%events == 0, 'Invalid options allowed input')) return
+    call parser%complete_parse(stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Completion lost the invalid options error')) return
     call parser%init(callbacks)
-    call parser%parse('[', stat)
+    call parser%parse('[]', stat)
     if (.not. check_ok(parser, stat)) return
-    call parser%set_option(comments, stat)
-    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Parser options changed after parsing started')) return
-  end subroutine late_option
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+  end subroutine unsupported_option
 
   subroutine interleave_and_copy ()
     type(fyajl_parser) :: parser, other, copy
@@ -617,51 +602,45 @@ contains
         '1.25e2', 'x', real_event(125.0_real64) // '|', needs_lookahead=.true.)
     call verify_document_end('documents / finish a bare number at EOF', '42', '', 'I42|', needs_lookahead=.true.)
     call verify_document_end('documents / stop at an exact buffer boundary', '[]', '', '[|]|')
-    call verify_no_document('', '')
+    call verify_no_document('', '', stop_at_document)
     call report_case('documents / stop option reports no document on empty input')
-    call verify_no_document(tab // ' ', cr // lf)
+    call verify_no_document(tab // ' ', cr // lf, stop_at_document)
     call report_case('documents / stop option reports no document on whitespace alone')
-    call verify_no_document(tab, lf, comments)
+    call verify_no_document(tab, lf, ior(stop_at_document, comments))
     call report_case('documents / whitespace alone with comments enabled')
-    call verify_no_document('/', '* block */ // line', comments)
+    call verify_no_document('/', '* block */ // line', ior(stop_at_document, comments))
     call report_case('documents / stop option reports no document on slash comments alone')
-    call verify_no_document('! line' // lf, '! no newline', bang)
+    call verify_no_document('! line' // lf, '! no newline', ior(stop_at_document, bang))
     call report_case('documents / stop option reports no document on bang comments alone')
-    call verify_partitions('documents / stop option rejects disabled comments', '/* comment */', options=[stop_at_document])
+    call verify_partitions('documents / stop option rejects disabled comments', '/* comment */', options=stop_at_document)
     call verify_partitions('documents / stop option rejects an unfinished block comment', &
-        '/* unfinished', options=[stop_at_document, comments])
-    call verify_partitions('documents / stop option rejects an incomplete array', '[1', options=[stop_at_document])
-    call verify_partitions('documents / stop option rejects an incomplete object', '{"x":', options=[stop_at_document])
-    call verify_partitions('documents / stop option rejects an incomplete string', '"abc', options=[stop_at_document])
+        '/* unfinished', options=ior(stop_at_document, comments))
+    call verify_partitions('documents / stop option rejects an incomplete array', '[1', options=stop_at_document)
+    call verify_partitions('documents / stop option rejects an incomplete object', '{"x":', options=stop_at_document)
+    call verify_partitions('documents / stop option rejects an incomplete string', '"abc', options=stop_at_document)
     call verify_partitions('documents / stop option requires delimiters inside an array', &
-        '[truex]', options=[stop_at_document])
+        '[truex]', options=stop_at_document)
     call verify_partitions('documents / stop option rejects invalid numbers inside an array', &
-        '[42x]', options=[stop_at_document])
-    call verify_partitions('documents / stop option rejects an incomplete exponent', '1e+x', options=[stop_at_document])
+        '[42x]', options=stop_at_document)
+    call verify_partitions('documents / stop option rejects an incomplete exponent', '1e+x', options=stop_at_document)
 
-    call unset_stop_after_document()
-    call report_case('documents / unset stop option before parsing')
+    call reset_stop_after_document()
+    call report_case('documents / omit the mask to restore the default document mode')
     call cancel_at_document_end()
     call report_case('documents / callback cancellation takes precedence over DONE')
     call restart_at_document_boundary()
     call report_case('documents / reinitialize and parse the unconsumed tail')
   end subroutine document_boundary_tests
 
-  subroutine verify_no_document (first, second, comment_option)
+  subroutine verify_no_document (first, second, options)
     character(*), intent(in) :: first, second
-    integer, intent(in), optional :: comment_option
+    integer, intent(in) :: options
     type(fyajl_parser) :: parser
     type(recorder), target :: callbacks
     integer :: stat
 
     callbacks%trace = ''
-    call parser%init(callbacks)
-    call parser%set_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
-    if (present(comment_option)) then
-      call parser%set_option(comment_option, stat)
-      if (.not. check_ok(parser, stat)) return
-    end if
+    call parser%init(callbacks, options=options)
 
     call parser%parse(first, stat)
     if (.not. check_ok(parser, stat)) return
@@ -695,20 +674,19 @@ contains
     if (.not. check_trace(callbacks%trace, '[|]|')) return
   end subroutine reject_trailing_input
 
-  subroutine unset_stop_after_document ()
+  subroutine reset_stop_after_document ()
     type(fyajl_parser) :: parser
     integer :: stat
     type(recorder), target :: callbacks
 
     callbacks%trace = ''
-    call parser%init(callbacks)
-    call parser%set_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
-    call parser%unset_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
+    call parser%init(callbacks, options=stop_at_document)
     call parser%parse('[]x', stat)
-    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Unsetting the stop option did not restore trailing input checks')) return
-  end subroutine unset_stop_after_document
+    if (.not. check(stat == FYAJL_STATUS_DONE, 'The parser did not stop after the document')) return
+    call parser%init(callbacks)
+    call parser%parse('[]x', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Reinitialization did not restore trailing input checks')) return
+  end subroutine reset_stop_after_document
 
   subroutine cancel_at_document_end ()
     type(fyajl_parser) :: parser
@@ -717,9 +695,7 @@ contains
 
     callbacks%trace = ''
     callbacks%stop_at = 1
-    call parser%init(callbacks)
-    call parser%set_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
+    call parser%init(callbacks, options=stop_at_document)
     call parser%parse('truex', stat)
     if (.not. check(stat == FYAJL_STATUS_CLIENT_CANCELED, 'Callback cancellation at document end was lost')) return
     if (.not. check(parser%bytes_consumed() == 4, 'Cancellation consumed part of the suffix')) return
@@ -754,9 +730,7 @@ contains
 
     input = prefix // suffix
     callbacks%trace = ''
-    call parser%init(callbacks)
-    call parser%set_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
+    call parser%init(callbacks, options=stop_at_document)
     call parser%parse(input(:split), stat)
     if (.not. check(stat == merge(FYAJL_STATUS_DONE, FYAJL_STATUS_OK, split >= boundary), &
         'Wrong first-buffer status ' // decimal(stat))) return
@@ -777,16 +751,16 @@ contains
   end subroutine check_document_end
 
   subroutine restart_at_document_boundary ()
-    character(*), parameter :: input = '{} ' // lf // '[1]' // tab
+    character(*), parameter :: next_document = '/* next */[1]'
+    character(*), parameter :: input = '{} ' // lf // next_document // tab
+    integer, parameter :: flags = ior(stop_at_document, comments)
     type(fyajl_parser) :: parser
     type(recorder), target :: first, second
     integer :: stat, consumed, next
 
     first%trace = ''
     second%trace = ''
-    call parser%init(first)
-    call parser%set_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
+    call parser%init(first, options=flags)
     call parser%parse(input, stat)
     if (.not. check(stat == FYAJL_STATUS_DONE, 'The first document did not finish')) return
     if (.not. check_trace(first%trace, '{|}|')) return
@@ -799,12 +773,10 @@ contains
     if (.not. check(stat == FYAJL_STATUS_ERROR, 'The parser accepted another document before reinitialization')) return
     if (.not. check(parser%bytes_consumed() == 0 .and. first%events == 2, 'The completed parser consumed input')) return
 
-    call parser%init(second)
-    call parser%set_option(stop_at_document, stat)
-    if (.not. check_ok(parser, stat)) return
+    call parser%init(second, options=flags)
     call parser%parse(input(consumed+next:), stat)
     if (.not. check(stat == FYAJL_STATUS_DONE, 'The second document did not finish')) return
-    if (.not. check(parser%bytes_consumed() == 3, 'The second parse consumed trailing whitespace')) return
+    if (.not. check(parser%bytes_consumed() == len(next_document), 'Wrong byte count for the next document')) return
     if (.not. check_trace(second%trace, '[|I1|]|')) return
   end subroutine restart_at_document_boundary
 
@@ -849,7 +821,7 @@ contains
     call verify_partitions('unicode / invalid hexadecimal digit', '"' // u // '12x4"')
     call verify_partitions('unicode / quote in a short escape', '"' // u // '123"')
     call verify_partitions('unicode / unchecked string rejects a short escape', &
-        '"' // u // '123', options=[unchecked])
+        '"' // u // '123', options=unchecked)
     call verify_partitions('unicode / missing low surrogate', '"' // u // 'D800"')
     call verify_partitions('unicode / reject an unpaired high surrogate at EOF', '"' // u // 'D800')
     call verify_partitions('unicode / reject an unfinished surrogate escape at EOF', '"' // u // 'D800' // bs)
@@ -857,9 +829,9 @@ contains
     call verify_partitions('unicode / non-surrogate after a high surrogate', '"' // u // 'D800' // u // '0041"')
     call verify_partitions('unicode / two high surrogates', '"' // u // 'D800' // u // 'D800"')
     call verify_partitions('unicode / validation option rejects a lone low surrogate', &
-        '"' // u // 'DC00"', options=[unchecked])
+        '"' // u // 'DC00"', options=unchecked)
     call verify_partitions('unicode / validation option rejects an unescaped zero', &
-        '"' // achar(0) // '"', options=[unchecked])
+        '"' // achar(0) // '"', options=unchecked)
 
     do i = 1, size(bad_utf8)
       call verify_partitions('unicode / reject malformed UTF-8 ' // show_bytes(trim(bad_utf8(i))), trim(bad_utf8(i)))
@@ -867,12 +839,12 @@ contains
     call verify_partitions('unicode / escape instead of a UTF-8 continuation byte', '"' // char(194) // bs // 'n"')
     call verify_partitions('unicode / reject incomplete UTF-8 at EOF', '"' // char(226) // char(130))
     call verify_partitions('unicode / unchecked string still requires a closing quote', &
-        '"' // char(226) // char(130), options=[unchecked])
+        '"' // char(226) // char(130), options=unchecked)
     call verify_partitions('unicode / unchecked string preserves raw bytes and decodes escapes', &
-        '"' // char(255) // u // '0041"', 'S' // char(255) // 'A|', [unchecked])
+        '"' // char(255) // u // '0041"', 'S' // char(255) // 'A|', unchecked)
     call verify_partitions('unicode / invalid UTF-8 in an object key', '{"' // char(255) // '":null}')
     call verify_partitions('unicode / unchecked object key preserves invalid UTF-8', &
-        '{"' // char(255) // '":null}', '{|K' // char(255) // '|null|}|', [unchecked])
+        '{"' // char(255) // '":null}', '{|K' // char(255) // '|null|}|', unchecked)
 
     call reenable_utf8()
     call report_case('unicode / re-enable UTF-8 validation')
@@ -885,13 +857,14 @@ contains
     integer, parameter :: unchecked = FYAJL_DONT_VALIDATE_STRINGS
 
     callbacks%trace = ''
-    call parser%init(callbacks)
-    call parser%set_option(unchecked, stat)
-    if (.not. check_ok(parser, stat)) return
-    call parser%unset_option(unchecked, stat)
-    if (.not. check_ok(parser, stat)) return
+    call parser%init(callbacks, options=unchecked)
     call parser%parse('"' // char(255) // '"', stat)
-    if (.not. check(stat == FYAJL_STATUS_ERROR, 'unset_option did not restore UTF-8 validation')) return
+    if (.not. check_ok(parser, stat)) return
+    call parser%complete_parse(stat)
+    if (.not. check_ok(parser, stat)) return
+    call parser%init(callbacks)
+    call parser%parse('"' // char(255) // '"', stat)
+    if (.not. check(stat == FYAJL_STATUS_ERROR, 'Reinitialization did not restore UTF-8 validation')) return
   end subroutine reenable_utf8
 
   subroutine diagnostic_tests ()
