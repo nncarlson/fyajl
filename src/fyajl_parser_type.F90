@@ -127,7 +127,7 @@ module fyajl_parser_type
     type(source_position) :: error_at
     integer :: error_kind = syntax_error
   contains
-    procedure :: scan_byte, scan_eof
+    procedure :: scan_byte, scan_eof, scan_whitespace
     procedure :: start_token, scan_string, scan_number, finish_number, is_delimiter
     procedure :: scan_unicode, scan_utf8, append_utf8
     procedure :: append_byte, grow_text
@@ -248,20 +248,19 @@ contains
     ! consumes the byte, so a delimiter that completes a token can be
     ! scanned again. Pass each complete token to ACCEPT_TOKEN to check
     ! the grammar and dispatch any applicable callback. After the top-level
-    ! value, either stop at the boundary or accept only whitespace until EOF.
+    ! value, either stop at the boundary or accept whitespace and enabled
+    ! comments until EOF.
 
     do while (int(this%used, int64) < length .and. this%state == active)
       i = int(this%used, int64) + 1
       byte = buffer(i)
       if (this%root == root_end .and. this%depth == 0) then
-        select case (byte)
-        case (' ', tab, lf, cr)
-          token = no_token
-          consumed = .true.
-        case default
+        token = no_token
+        call this%lexer%scan_whitespace(byte, this%position, consumed)
+        if (.not. consumed .and. .not. allocated(this%lexer%message)) then
           call fail(this, expected_input(root_end), this%position, syntax_error)
           exit
-        end select
+        end if
       else
         call this%lexer%scan_byte(byte, this%position, token, consumed, &
                                   .not. this%stop_after_document .or. this%depth > 0)
@@ -920,6 +919,66 @@ contains
     length = required
   end subroutine read_excerpt_utf8
 
+  ! Scan whitespace and enabled comments without starting a token. Leave
+  ! the first byte of other input unconsumed.
+
+  subroutine scan_whitespace(this, byte, position, consumed)
+
+    class(scanner), intent(inout) :: this
+    character, intent(in) :: byte
+    type(source_position), intent(in) :: position
+    logical, intent(out) :: consumed
+
+    consumed = .true.
+    select case (this%state)
+    case (between_tokens)
+      select case (byte)
+      case (' ', tab, lf, cr)
+        if (is_newline(byte)) this%newline_pending = .true.
+      case ('/')
+        consumed = this%allow_comments
+        if (consumed) this%state = after_slash
+      case ('!')
+        consumed = this%allow_bang_comments
+        if (consumed) this%state = line_comment
+      case default
+        consumed = .false.
+      end select
+
+    case (after_slash)
+      select case (byte)
+      case ('/')
+        this%state = line_comment
+      case ('*')
+        this%state = block_comment
+      case default
+        this%message = 'Expected "/" or "*" after "/".'
+        this%error_at = position
+        consumed = .false.
+      end select
+
+    case (line_comment)
+      if (is_newline(byte)) then
+        this%newline_pending = .true.
+        this%state = between_tokens
+      end if
+
+    case (block_comment, block_star)
+      if (is_newline(byte)) this%newline_pending = .true.
+      if (this%state == block_star .and. byte == '/') then
+        this%state = between_tokens
+      else if (byte == '*') then
+        this%state = block_star
+      else
+        this%state = block_comment
+      end if
+
+    case default
+      consumed = .false.
+    end select
+
+  end subroutine scan_whitespace
+
   ! Scan one input byte at POSITION. The scanner state lets a token or
   ! comment span input buffers. Return NO_TOKEN when this byte does not
   ! complete a token. CONSUMED tells PARSE_INPUT whether to advance.
@@ -961,49 +1020,11 @@ contains
     consumed = .true.
 
     select case (this%state)
-    case (between_tokens)
-      select case (byte)
-      case (' ', tab, lf, cr)
-        if (is_newline(byte)) this%newline_pending = .true.
-        return
-      case ('/')
-        if (this%allow_comments) then
-          this%state = after_slash
-          return
-        end if
-      case ('!')
-        if (this%allow_bang_comments) then
-          this%state = line_comment
-          return
-        end if
-      end select
-      call this%start_token(byte, position, token)
-
-    case (after_slash)
-      select case (byte)
-      case ('/')
-        this%state = line_comment
-      case ('*')
-        this%state = block_comment
-      case default
-        this%message = 'Expected "/" or "*" after "/".'
-        this%error_at = position
-      end select
-
-    case (line_comment)
-      if (is_newline(byte)) then
-        this%newline_pending = .true.
-        this%state = between_tokens
-      end if
-
-    case (block_comment, block_star)
-      if (is_newline(byte)) this%newline_pending = .true.
-      if (this%state == block_star .and. byte == '/') then
-        this%state = between_tokens
-      else if (byte == '*') then
-        this%state = block_star
-      else
-        this%state = block_comment
+    case (between_tokens, after_slash, line_comment, block_comment, block_star)
+      call this%scan_whitespace(byte, position, consumed)
+      if (.not. consumed .and. .not. allocated(this%message)) then
+        call this%start_token(byte, position, token)
+        consumed = .true.
       end if
 
     case (in_string, in_escape)

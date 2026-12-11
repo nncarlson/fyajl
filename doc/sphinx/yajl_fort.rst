@@ -186,10 +186,11 @@ reuse the buffer after each call. An empty buffer has no effect on an
 initialized, active parser.
 
 Call ``complete_parse`` to signal end of input. Completion can deliver a
-final bare number or literal. By default, successful completion requires
-exactly one complete value followed only by JSON whitespace. The parser
-checks for trailing input in the same chunk and in later chunks. Repeated
-completion returns the same terminal status. Call ``init`` before starting
+final bare number or literal. With ``FYAJL_STOP_AFTER_DOCUMENT`` disabled,
+successful completion requires exactly one complete value. JSON whitespace
+and valid enabled comments may follow it. The parser checks for trailing
+input in the same chunk and in later chunks. Repeated completion returns
+the same terminal status. Call ``init`` before starting
 another document after completion, error, or cancellation.
 
 ``parser%bytes_consumed()`` gives the number of bytes accepted by the scanner
@@ -292,9 +293,10 @@ returns ``FYAJL_STATUS_ERROR``.
   Permit a decimal point without a preceding digit, as in ``.5``, ``-.5``,
   and ``.5e-3``.
 
-When enabled, comments can appear where whitespace is allowed before or
-within the document. A line comment ends at LF, CRLF, CR, or EOF. CRLF counts
-as one line ending.
+When enabled, comments can appear wherever whitespace is allowed. With
+``FYAJL_STOP_AFTER_DOCUMENT`` enabled, comments after the document remain
+unconsumed. A line comment ends at LF, CRLF, CR, or EOF. CRLF counts as one
+line ending.
 
 Encoding, numbers, and limits
 -----------------------------

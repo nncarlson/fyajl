@@ -267,8 +267,16 @@ contains
     call verify_partitions('options / bang comments, including CR', &
         '!start' // cr // 'true', 'true|', bang)
     call verify_partitions('options / comments alone do not form a document', '// EOF', options=comments)
-    call verify_partitions('options / trailing slash comment is rejected', '42 // EOF', options=comments)
-    call verify_partitions('options / trailing bang comment is rejected', 'true !EOF', options=bang)
+    call verify_partitions('options / trailing slash line comment at EOF', '42// EOF', 'I42|', comments)
+    call verify_partitions('options / trailing bang comment at EOF', 'true!EOF', 'true|', bang)
+    call verify_partitions('options / mixed trailing comments and whitespace', &
+        '[]/* block **/ ! bang' // cr // lf // '// slash' // lf // tab, '[|]|', ior(comments, bang))
+    call verify_partitions('options / trailing slash comment requires its flag', '[]/* comment */', options=bang)
+    call verify_partitions('options / trailing bang comment requires its flag', '[]!EOF', options=comments)
+    call verify_partitions('options / trailing block comment must close', '[]/* incomplete *', options=comments)
+    call verify_partitions('options / trailing slash must open a comment', '[]/', options=comments)
+    call verify_partitions('options / invalid trailing comment opener', '[]/ ', options=comments)
+    call verify_partitions('options / reject another value after a trailing comment', '[]/* comment */ {}', options=comments)
     call verify_partitions('options / comment does not replace a comma', '[1/* comment */ 2]', options=comments)
     call verify_partitions('options / comment does not join a split number', '[1/* comment */e2]', options=comments)
     call verify_partitions('options / comment does not join a split literal', '[tr/* comment */ue]', options=comments)
