@@ -1,9 +1,8 @@
 # fYAJL
 
-fYAJL is a pure Fortran streaming JSON parser that implements the
-[YAJL 2.1](https://github.com/lloyd/yajl) parsing features exposed by
-[YAJL-Fort 1.4](https://github.com/nncarlson/yajl-fort). It delivers SAX-style
-events through type-bound callbacks, allowing applications to populate their
+fYAJL is a pure Fortran streaming JSON parser inspired by
+[YAJL 2.1](https://github.com/lloyd/yajl). It delivers SAX-style events
+through type-bound callbacks, allowing applications to populate their
 own data structures directly and enforce application-specific constraints
 during parsing, without constructing an intermediate JSON tree.
 
@@ -11,16 +10,17 @@ fYAJL 2.0 provides the `fyajl_parser_type` module. When upgrading from 1.x,
 update your `use` statements, status declarations, and callback implementations.
 
 fYAJL 1.0 is a drop-in source replacement for the `yajl_fort` parser interface
-in YAJL-Fort 1.4, replacing its dependency on the YAJL C library with a pure
+in [YAJL-Fort 1.4](https://github.com/nncarlson/yajl-fort), replacing its
+dependency on the YAJL C library with a pure
 Fortran implementation. The original YAJL C library was last released in 2014
 and is currently unmaintained. Applications that use the `fyajl_emitter` writer
 or the separate `json` module can continue to use YAJL-Fort.
 
 Supported features include incremental input, UTF-8 validation, and Unicode
-escapes. For compatibility with YAJL 2.1, fYAJL supports options for comments,
-trailing data, and multiple or partial documents. Additional extensions include
-`!` comments, trailing commas, and leading decimal points. All nonstandard
-features are disabled by default.
+escapes. The parser can stop at a document boundary and return control to
+the application with the remaining input available. Optional syntax
+extensions include comments, trailing commas, and leading decimal points.
+All nonstandard features are disabled by default.
 
 ## Documentation
 

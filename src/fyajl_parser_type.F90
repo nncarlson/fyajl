@@ -51,11 +51,12 @@ module fyajl_parser_type
     end subroutine
   end interface
 
-  integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2
+  integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2, &
+      FYAJL_STATUS_DONE = 3, FYAJL_STATUS_NO_DOCUMENT = 4
   public :: fyajl_get_version
 
-  integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_ALLOW_TRAILING_GARBAGE = 4, &
-      FYAJL_ALLOW_MULTIPLE_DOCUMENTS = 8, FYAJL_ALLOW_PARTIAL_DOCUMENT = 16, FYAJL_ALLOW_BANG_COMMENTS = 32, &
+  integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_STOP_AFTER_DOCUMENT = 4, &
+      FYAJL_ALLOW_BANG_COMMENTS = 32, &
       FYAJL_ALLOW_TRAILING_COMMAS = 64, FYAJL_ALLOW_LEADING_DECIMAL_POINT = 128
 
   integer, parameter :: uninitialized = 0, active = 1, completed = 2, failed = 3, canceled = 4
@@ -135,8 +136,7 @@ module fyajl_parser_type
     class(fyajl_callbacks), pointer :: callbacks => null()
     integer :: state = uninitialized
     logical :: started = .false., allow_trailing_commas = .false.
-    logical :: allow_trailing_garbage = .false.
-    logical :: allow_multiple_documents = .false., allow_partial_document = .false.
+    logical :: stop_after_document = .false.
     type(scanner) :: lexer
     integer :: root = root_value
     integer, allocatable :: stack(:)
@@ -201,12 +201,8 @@ contains
         this%lexer%allow_comments = enable
       case (FYAJL_DONT_VALIDATE_STRINGS)
         this%lexer%validate_utf8 = .not. enable
-      case (FYAJL_ALLOW_TRAILING_GARBAGE)
-        this%allow_trailing_garbage = enable
-      case (FYAJL_ALLOW_MULTIPLE_DOCUMENTS)
-        this%allow_multiple_documents = enable
-      case (FYAJL_ALLOW_PARTIAL_DOCUMENT)
-        this%allow_partial_document = enable
+      case (FYAJL_STOP_AFTER_DOCUMENT)
+        this%stop_after_document = enable
       case (FYAJL_ALLOW_BANG_COMMENTS)
         this%lexer%allow_bang_comments = enable
       case (FYAJL_ALLOW_TRAILING_COMMAS)
@@ -246,7 +242,7 @@ contains
   ! Parser state   Meaning
   ! uninitialized  Initial state before INIT.
   ! active         Ready to scan input after INIT.
-  ! completed      COMPLETE_PARSE finished successfully.
+  ! completed      Reached end of input or stopped at the document boundary.
   ! failed         The parser recorded an error.
   ! canceled       A callback requested that parsing stop.
 
@@ -259,7 +255,7 @@ contains
 
     integer(int64) :: i
     integer :: token, count, k
-    logical :: consumed, stop_after_root, require_root_delimiter
+    logical :: consumed
     character :: byte
     character(excerpt_lookahead) :: following
 
@@ -285,22 +281,28 @@ contains
 
     if (length > 0) this%started = .true.  ! disable parser option changes
 
-    ! As in YAJL, multiple documents take precedence over trailing garbage.
-    stop_after_root = this%allow_trailing_garbage .and. .not. this%allow_multiple_documents
-    require_root_delimiter = .not. (this%allow_trailing_garbage .or. this%allow_multiple_documents)
-
     ! Scan the buffer one byte at a time. Advance only when SCAN_BYTE
     ! consumes the byte, so a delimiter that completes a token can be
     ! scanned again. Pass each complete token to ACCEPT_TOKEN to check
-    ! the grammar and dispatch any applicable callback. Stop at the end
-    ! of the buffer, on an error, or when a callback cancels parsing.
-    ! In trailing-garbage mode, stop as soon as the top-level value ends.
+    ! the grammar and dispatch any applicable callback. After the top-level
+    ! value, either stop at the boundary or accept only whitespace until EOF.
 
     do while (int(this%used, int64) < length .and. this%state == active)
-      if (stop_after_root .and. this%root == root_end .and. this%depth == 0) exit
       i = int(this%used, int64) + 1
       byte = buffer(i)
-      call this%lexer%scan_byte(byte, this%position, token, consumed, require_root_delimiter .or. this%depth > 0)
+      if (this%root == root_end .and. this%depth == 0) then
+        select case (byte)
+        case (' ', tab, lf, cr)
+          token = no_token
+          consumed = .true.
+        case default
+          call fail(this, expected_input(root_end), this%position, syntax_error)
+          exit
+        end select
+      else
+        call this%lexer%scan_byte(byte, this%position, token, consumed, &
+                                  .not. this%stop_after_document .or. this%depth > 0)
+      end if
       if (consumed) then
         call remember_byte(this, byte)  ! update the circular history and source position
         this%used = this%used + 1
@@ -309,10 +311,13 @@ contains
         call fail(this, this%lexer%message, this%lexer%error_at, this%lexer%error_kind)
       else if (token /= no_token) then
         call accept_token(this, token)
+        if (this%state == active .and. this%stop_after_document .and. this%root == root_end .and. this%depth == 0) then
+          this%state = completed
+        end if
       end if
     end do
 
-    if (this%state /= active) then  ! prepare diagnostic context after an error or cancellation
+    if (this%state == failed .or. this%state == canceled) then
       count = int(min(int(excerpt_lookahead, int64), length - this%used, &
                       huge(this%position%byte) - this%position%byte))
       i = int(this%used, int64)
@@ -332,8 +337,8 @@ contains
   end function
 
   ! Signal end of input to SCAN_EOF and pass any final token to ACCEPT_TOKEN.
-  ! Normally at least one top-level value must be accepted and all containers
-  ! must be closed. Partial-document mode relaxes these checks.
+  ! All containers must be closed. In stop-after-document mode, EOF may
+  ! also occur before a document begins.
   ! For a completed, failed, or canceled parser, return its existing status.
 
   subroutine complete_parse(this, stat)
@@ -345,16 +350,16 @@ contains
 
     select case (this%state)
     case (active)
-      call this%lexer%scan_eof(this%position, token, this%allow_partial_document)
+      call this%lexer%scan_eof(this%position, token)
       if (allocated(this%lexer%message)) then
         call fail(this, this%lexer%message, this%lexer%error_at, this%lexer%error_kind)
       else if (token /= no_token) then
         call accept_token(this, token)
       end if
       if (this%state == active) then
-        if (.not. this%allow_partial_document .and. this%depth /= 0) then
+        if (this%depth /= 0) then
           call fail(this, 'End of input. ' // expected_input(this%stack(this%depth)), this%position, syntax_error)
-        else if (.not. this%allow_partial_document .and. this%root == root_value) then
+        else if (this%root == root_value .and. .not. this%stop_after_document) then
           call fail(this, 'Expected a JSON value before end of input.', this%position, syntax_error)
         else
           this%state = completed
@@ -369,14 +374,19 @@ contains
 
   end subroutine complete_parse
 
-  ! Map parser states to public status codes. Both active and completed map
-  ! to FYAJL_STATUS_OK. GET_ERROR provides the input-specific diagnostic.
+  ! In stop-after-document mode, report whether completion delivered a
+  ! document or reached EOF before one began.
 
   integer function current_status(this) result(stat)
     class(fyajl_parser), intent(in) :: this
     select case (this%state)
-    case (active, completed)
+    case (active)
       stat = FYAJL_STATUS_OK
+    case (completed)
+      stat = FYAJL_STATUS_OK
+      if (this%stop_after_document) then
+        stat = merge(FYAJL_STATUS_NO_DOCUMENT, FYAJL_STATUS_DONE, this%root == root_value)
+      end if
     case (canceled)
       stat = FYAJL_STATUS_CLIENT_CANCELED
     case default
@@ -390,7 +400,7 @@ contains
   !
   ! State          Expected input
   ! root_value     Top-level value.
-  ! root_end       End of input, or another value in multiple-document mode.
+  ! root_end       Whitespace and end of input.
   ! object_first   String key or "}" for an empty object.
   ! object_key     String key after a comma.
   ! object_colon   ":" after a key.
@@ -416,7 +426,6 @@ contains
 
     expected = this%root
     if (this%depth > 0) expected = this%stack(this%depth)
-    if (expected == root_end .and. this%allow_multiple_documents) expected = root_value
     key = .false.
 
     select case (token)
@@ -972,7 +981,7 @@ contains
   ! emit a token with CONSUMED false so the parser can scan the delimiter
   ! again. If REQUIRE_DELIMITER is false, emit a matched literal immediately
   ! and let a complete number end at any byte that cannot extend it. This
-  ! applies at the root in multiple-document and trailing-garbage modes.
+  ! applies at the root in stop-after-document mode.
   ! SCAN_EOF handles a pending token at end of input. On error,
   ! MESSAGE and ERROR_AT describe the failure and CONSUMED is false.
 
@@ -1445,15 +1454,13 @@ contains
 
   ! Finish scanning when COMPLETE_PARSE signals end of input. Emit a pending
   ! number or literal if it is complete, and let EOF terminate a line comment.
-  ! In partial-document mode, also allow EOF in a string or block comment.
-  ! Report unfinished escapes, UTF-8 sequences, and other tokens at EOF.
+  ! Report unfinished strings, block comments, and other tokens at EOF.
 
-  subroutine scan_eof(this, position, token, allow_partial_document)
+  subroutine scan_eof(this, position, token)
 
     class(scanner), intent(inout) :: this
     type(source_position), intent(in) :: position
     integer, intent(out) :: token
-    logical, intent(in) :: allow_partial_document
 
     token = no_token
     this%error_at = position
@@ -1463,13 +1470,11 @@ contains
     case (after_slash)
       this%message = 'Expected "/" or "*" before end of input.'
     case (block_comment, block_star)
-      if (.not. allow_partial_document) then
-        this%message = 'Missing "*/" at end of input.'
-      end if
+      this%message = 'Missing "*/" at end of input.'
     case (in_string)
       if (this%utf8_remaining > 0) then
         this%message = 'Truncated UTF-8 sequence.'
-      else if (.not. allow_partial_document) then
+      else
         this%message = 'Missing closing quote.'
       end if
     case (in_escape)

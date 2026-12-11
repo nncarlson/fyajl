@@ -22,15 +22,15 @@ Module function
 Parameters
   * parser return:
     ``FYAJL_STATUS_OK``,
+    ``FYAJL_STATUS_CLIENT_CANCELED``,
     ``FYAJL_STATUS_ERROR``,
-    ``FYAJL_STATUS_CLIENT_CANCELED``
+    ``FYAJL_STATUS_DONE``,
+    ``FYAJL_STATUS_NO_DOCUMENT``
   * option:
     ``FYAJL_ALLOW_COMMENTS``,
     ``FYAJL_DONT_VALIDATE_STRINGS``,
     ``FYAJL_ALLOW_BANG_COMMENTS``,
-    ``FYAJL_ALLOW_TRAILING_GARBAGE``,
-    ``FYAJL_ALLOW_MULTIPLE_DOCUMENTS``,
-    ``FYAJL_ALLOW_PARTIAL_DOCUMENT``,
+    ``FYAJL_STOP_AFTER_DOCUMENT``,
     ``FYAJL_ALLOW_TRAILING_COMMAS``,
     ``FYAJL_ALLOW_LEADING_DECIMAL_POINT``
 
@@ -187,8 +187,9 @@ initialized, active parser.
 
 Call ``complete_parse`` to signal end of input. Completion can deliver a
 final bare number or literal. By default, successful completion requires
-exactly one complete value followed only by whitespace or enabled comments.
-Repeated completion returns the same terminal status. Call ``init`` before starting
+exactly one complete value followed only by JSON whitespace. The parser
+checks for trailing input in the same chunk and in later chunks. Repeated
+completion returns the same terminal status. Call ``init`` before starting
 another document after completion, error, or cancellation. Initialization
 also resets all options.
 
@@ -211,6 +212,12 @@ fYAJL 1.x, replace ``type(fyajl_status)`` declarations with ``integer``.
   A callback supplied an allocated message and stopped parsing.
 ``FYAJL_STATUS_ERROR`` (``2``)
   The parser encountered an error.
+``FYAJL_STATUS_DONE`` (``3``)
+  The parser accepted a complete document with ``FYAJL_STOP_AFTER_DOCUMENT``
+  enabled.
+``FYAJL_STATUS_NO_DOCUMENT`` (``4``)
+  ``complete_parse()`` reached EOF before a document began with
+  ``FYAJL_STOP_AFTER_DOCUMENT`` enabled.
 
 Use ``parser%get_error()`` to get a diagnostic string for the application
 to print. The first line identifies a
@@ -257,28 +264,34 @@ puts the parser in the error state, including when ``stat`` is omitted.
   rules for unescaped control bytes still apply.
 ``FYAJL_ALLOW_BANG_COMMENTS``
   Permit ``!`` line comments.
-``FYAJL_ALLOW_TRAILING_GARBAGE``
-  Stop scanning at the end of the first complete top-level value. Bytes
-  after that value in the same buffer or in later buffers are ignored and
-  excluded from ``bytes_consumed()``. Call ``complete_parse`` as usual.
-``FYAJL_ALLOW_MULTIPLE_DOCUMENTS``
-  Parse successive top-level values in the same stream. Each value delivers
-  the usual callbacks, so applications can use nesting depth to track value
-  boundaries. Call ``complete_parse`` at the end of the stream. If both options
-  are enabled, this takes precedence over ``FYAJL_ALLOW_TRAILING_GARBAGE``.
-``FYAJL_ALLOW_PARTIAL_DOCUMENT``
-  Allow end of input before a complete top-level value, including inside an
-  open container, string, or block comment. Only completed tokens deliver
-  callbacks. Invalid syntax and incomplete literals, numbers, escapes, and
-  UTF-8 sequences under validation still cause errors.
+``FYAJL_STOP_AFTER_DOCUMENT``
+  Return ``FYAJL_STATUS_DONE`` at the end of the document, including when
+  it ends at the end of a chunk. ``bytes_consumed()`` gives the number
+  of bytes accepted from that chunk. The remaining bytes, including any
+  whitespace after the document, are available to the caller.
+
+  A top-level number may need the next byte to establish its boundary.
+  That byte remains unconsumed, so ``parse`` can return ``FYAJL_STATUS_DONE``
+  with zero bytes consumed from the latest chunk. If the input source
+  reaches EOF before ``FYAJL_STATUS_DONE``, call ``complete_parse()``. It
+  reports ``FYAJL_STATUS_DONE`` for a complete document or
+  ``FYAJL_STATUS_NO_DOCUMENT`` if the input was empty or contained only
+  whitespace and valid enabled comments. Incomplete documents and
+  malformed comments return ``FYAJL_STATUS_ERROR``.
+
+  To parse a successive document, save the consumed-byte count and skip
+  JSON whitespace in the remaining input. When the next document begins,
+  initialize the parser with the appropriate callback storage and set
+  the option again before passing its input to ``parse``.
 ``FYAJL_ALLOW_TRAILING_COMMAS``
   Permit one final comma in a nonempty array or object, such as ``[1,]``.
 ``FYAJL_ALLOW_LEADING_DECIMAL_POINT``
   Permit a decimal point without a preceding digit, as in ``.5``, ``-.5``,
   and ``.5e-3``.
 
-Comments can appear wherever whitespace is allowed. A line comment ends at
-LF, CRLF, CR, or EOF. CRLF counts as one line ending.
+When enabled, comments can appear where whitespace is allowed before or
+within the document. A line comment ends at LF, CRLF, CR, or EOF. CRLF counts
+as one line ending.
 
 Encoding, numbers, and limits
 -----------------------------
