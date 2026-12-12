@@ -25,8 +25,8 @@ as ``42`` or ``null``.
    type(fyajl_parser) :: parser
 
 Here ``my_callbacks`` is an application-defined extension of
-``fyajl_callbacks``. See the :doc:`installation guide <build>` for building and
-linking fYAJL.
+``fyajl_callbacks``. See the :doc:`installation guide <installation_guide>` for
+building and linking fYAJL.
 
 Choosing an input method
 ~~~~~~~~~~~~~~~~~~~~~~~~

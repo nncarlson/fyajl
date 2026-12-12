@@ -25,7 +25,7 @@ disabled by default.
 
 ## Documentation
 
-- [Installation guide](https://fyajl.readthedocs.io/en/latest/build.html)
+- [Installation guide](https://fyajl.readthedocs.io/en/latest/installation_guide.html)
   covers getting the source, building and installing, and linking from a
   CMake project.
 - [Parser API](https://fyajl.readthedocs.io/en/latest/user_guide.html)
@@ -66,7 +66,7 @@ fpm install --prefix /path/to/install
 
 Copy `src/fyajl_parser_type.F90` and `LICENSE` from the prepared release archive
 into your project and compile the Fortran file with your application.
-[Source-copy instructions](https://fyajl.readthedocs.io/en/stable/build.html#copy-the-source)
+[Source-copy instructions](https://fyajl.readthedocs.io/en/stable/installation_guide.html#copy-the-source)
 
 ## Examples
 

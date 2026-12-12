@@ -18,5 +18,5 @@ issue reporting are available on `GitHub <https://github.com/nncarlson/fyajl>`_.
    :maxdepth: 1
    :caption: Contents:
 
-   Installation <build>
+   Installation Guide <installation_guide>
    User Guide <user_guide>

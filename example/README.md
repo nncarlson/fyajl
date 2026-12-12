@@ -43,7 +43,7 @@ fpm run --example run-config -- example/run-config.json
 ```
 
 See the installation guide for commands to run all three examples.
-[Installation guide](../doc/sphinx/build.rst#configuration-examples)
+[Installation guide](../doc/sphinx/installation_guide.rst#configuration-examples)
 
 ## Try `run-config`
 

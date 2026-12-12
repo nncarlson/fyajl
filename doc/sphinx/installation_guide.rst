@@ -1,5 +1,5 @@
-Installation guide
-==================
+fYAJL installation guide
+========================
 
 Prerequisites
 -------------
