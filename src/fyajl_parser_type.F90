@@ -6,7 +6,7 @@
 
 module fyajl_parser_type
 
-  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use, intrinsic :: iso_fortran_env, only: int64, real64, iostat_end
   implicit none
   private
 
@@ -62,6 +62,7 @@ module fyajl_parser_type
       FYAJL_STOP_AFTER_DOCUMENT, FYAJL_ALLOW_BANG_COMMENTS, FYAJL_ALLOW_TRAILING_COMMAS, FYAJL_ALLOW_LEADING_DECIMAL_POINT])
 
   integer, parameter :: uninitialized = 0, active = 1, completed = 2, failed = 3, canceled = 4
+  integer, parameter :: input_unselected = 0, buffer_input = 1, unit_input = 2, string_input = 3
   integer, parameter :: syntax_error = 1, parser_error = 2, validation_error = 3
   integer, parameter :: root_value = 1, root_end = 2, object_first = 3, object_key = 4, &
       object_colon = 5, object_value = 6, object_next = 7, array_first = 8, array_value = 9, array_next = 10
@@ -74,7 +75,7 @@ module fyajl_parser_type
   integer, parameter :: number_start = 1, number_minus = 2, number_zero = 3, number_whole = 4, &
       number_dot = 5, number_fraction = 6, number_e = 7, number_esign = 8, number_exponent = 9
 
-  integer, parameter :: depth_limit = 4096, token_limit = 64 * 1024 * 1024
+  integer, parameter :: depth_limit = 4096, token_limit = 64 * 1024 * 1024, unit_buffer_size = 4096
   integer, parameter :: excerpt_right_bytes = 64, excerpt_left_width = 32
   integer, parameter :: excerpt_lookahead = excerpt_right_bytes + 4  ! inspect one more UTF-8 character
   integer, parameter :: history_size = 2 * excerpt_right_bytes
@@ -137,6 +138,10 @@ module fyajl_parser_type
     private
     class(fyajl_callbacks), pointer :: callbacks => null()
     integer :: state = uninitialized
+    integer :: input_mode = input_unselected, unit = 0
+    logical :: unit_at_eof = .false.
+    character(unit_buffer_size), allocatable :: unit_buffer
+    integer :: unit_first = 1, unit_last = 0
     logical :: allow_trailing_commas = .false.
     logical :: stop_after_document = .false.
     type(scanner) :: lexer
@@ -150,9 +155,10 @@ module fyajl_parser_type
     type(source_excerpt) :: saved_token_excerpt
     type(parser_diagnostic) :: diagnostic
   contains
-    procedure :: init, complete_parse, bytes_consumed, get_error
-    procedure, private :: parse_string, parse_array
-    generic :: parse => parse_string, parse_array
+    procedure :: init, complete_parse, bytes_consumed, get_error, parse_unit, parse_string, next_document
+    procedure, private :: parse_buffer_string, parse_buffer_array
+    generic :: parse_buffer => parse_buffer_string, parse_buffer_array
+    generic :: parse => parse_unit, parse_string
   end type
 
 contains
@@ -184,25 +190,235 @@ contains
     this%lexer%allow_leading_point = iand(options, FYAJL_ALLOW_LEADING_DECIMAL_POINT) /= 0
   end subroutine init
 
-  subroutine parse_string(this, buffer, stat)
+  subroutine parse_string(this, text, stat)
+    class(fyajl_parser), intent(inout) :: this
+    character(*), intent(in) :: text
+    integer, intent(out) :: stat
+
+    if (.not. select_input_mode(this, string_input)) then
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+    if (this%state == active .and. this%stop_after_document) then
+      call fail(this, 'parse_string() requires FYAJL_STOP_AFTER_DOCUMENT to be disabled.')
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+
+    call parse_input(this, len(text, kind=int64), text, stat)
+    if (stat == FYAJL_STATUS_OK) call finish_input(this, stat)
+  end subroutine parse_string
+
+  subroutine parse_buffer_string(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
     character(*), intent(in) :: buffer
     integer, intent(out) :: stat
     ! Sequence association views the scalar string as length-one characters.
-    call parse_input(this, len(buffer, kind=int64), buffer, stat)
+    if (select_input_mode(this, buffer_input)) then
+      call parse_input(this, len(buffer, kind=int64), buffer, stat)
+    else
+      stat = FYAJL_STATUS_ERROR
+    end if
   end subroutine
 
-  subroutine parse_array(this, buffer, stat)
+  subroutine parse_buffer_array(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
     character, intent(in) :: buffer(:)
     integer, intent(out) :: stat
-    call parse_input(this, size(buffer, kind=int64), buffer, stat)
+    if (select_input_mode(this, buffer_input)) then
+      call parse_input(this, size(buffer, kind=int64), buffer, stat)
+    else
+      stat = FYAJL_STATUS_ERROR
+    end if
   end subroutine
 
-  ! Parse one buffer for either PARSE_STRING or PARSE_ARRAY. Retain scanner
-  ! and grammar state across calls so tokens and containers can span buffers.
+  logical function select_input_mode(this, mode) result(selected)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: mode
+
+    selected = this%input_mode == input_unselected .or. this%input_mode == mode
+    if (.not. selected) then
+      this%used = 0
+      call fail(this, 'Call init() before changing input methods.')
+    else if (this%state == active) then
+      this%input_mode = mode
+    end if
+  end function select_input_mode
+
+  ! Feed chunks to the common parser and keep the unconsumed suffix for
+  ! the next call when stop mode reaches a document boundary.
+  subroutine parse_unit(this, unit, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: unit
+    integer, intent(out) :: stat
+    character(unit_buffer_size), allocatable :: buffer
+    integer(int64) :: count
+
+    call begin_unit_input(this, unit, stat)
+    if (stat /= FYAJL_STATUS_OK) return
+
+    do while (unit_input_available(this, unit_buffer_size))
+      count = int(this%unit_last - this%unit_first + 1, int64)
+      ! Pass the input separately from the parser without copying the suffix.
+      call move_alloc(this%unit_buffer, buffer)
+      call parse_input(this, count, buffer(this%unit_first:this%unit_last), stat)
+      call move_alloc(buffer, this%unit_buffer)
+      this%unit_first = this%unit_first + this%used
+      if (stat /= FYAJL_STATUS_OK) return
+    end do
+
+    call finish_input(this, stat)
+  end subroutine parse_unit
+
+  ! Scan leading whitespace and comments without starting a token or
+  ! invoking a callback. At EOF, finish_input can only report NO_DOCUMENT
+  ! or a bad comment because the scanner has not started a value.
+  subroutine next_document(this, unit, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: unit
+    integer, intent(out) :: stat
+    logical :: consumed
+    character :: byte
+    character(excerpt_lookahead) :: following
+    integer :: remaining, count
+
+    call begin_unit_input(this, unit, stat)
+    if (stat /= FYAJL_STATUS_OK) return
+    if (.not. this%stop_after_document) then
+      call fail(this, 'next_document() requires FYAJL_STOP_AFTER_DOCUMENT.')
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+
+    ! Use any buffered suffix first. Read only as needed once it runs out.
+    do while (unit_input_available(this, 1))
+      if (this%position%byte == huge(this%position%byte)) then
+        call fail(this, 'Input exceeds the source position range.', this%position)
+        call capture_excerpt(this, '', .false.)
+        exit
+      end if
+      byte = this%unit_buffer(this%unit_first:this%unit_first)
+      call this%lexer%scan_whitespace(byte, this%position, consumed)
+      if (allocated(this%lexer%message)) then
+        call fail(this, this%lexer%message, this%lexer%error_at, this%lexer%error_kind)
+        remaining = this%unit_last - this%unit_first + 1
+        count = int(min(int(remaining, int64), int(excerpt_lookahead, int64), huge(this%position%byte) - this%position%byte))
+        following = this%unit_buffer(this%unit_first:this%unit_first + count - 1)
+        call capture_excerpt(this, following(:count), remaining > count)
+        exit
+      end if
+      if (.not. consumed) exit
+      call remember_byte(this, byte)
+      this%unit_first = this%unit_first + 1
+    end do
+
+    if (this%unit_at_eof .and. this%unit_first > this%unit_last) then
+      call finish_input(this, stat)
+    else
+      stat = current_status(this)
+    end if
+  end subroutine next_document
+
+  subroutine begin_unit_input(this, unit, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: unit
+    integer, intent(out) :: stat
+    logical :: first_call, opened
+    character(12) :: access, form, action
+    character(512) :: iom
+    integer :: ios
+
+    first_call = this%input_mode == input_unselected
+    if (.not. select_input_mode(this, unit_input)) then
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+    if (this%state == uninitialized) call fail(this, 'Initialize the parser before supplying input.')
+    if (this%state == failed .or. this%state == canceled) then
+      stat = current_status(this)
+      return
+    end if
+
+    if (first_call) then
+      inquire(unit=unit, opened=opened, access=access, form=form, action=action, iostat=ios, iomsg=iom)
+      if (ios /= 0) then
+        call fail_io(this, 'Unit inquiry', ios, iom)
+      else if (.not. opened) then
+        call fail(this, 'Input unit is not open.')
+      else if (access /= 'STREAM' .or. form /= 'UNFORMATTED') then
+        call fail(this, 'Input unit must have unformatted stream access.')
+      else if (action /= 'READ' .and. action /= 'READWRITE') then
+        call fail(this, 'Input unit is not open for reading.')
+      else
+        this%unit = unit
+        allocate(this%unit_buffer, stat=ios)
+        if (ios == 0) then
+          this%unit_buffer = ''
+        else
+          call fail(this, 'Unable to allocate the unit input buffer.')
+        end if
+      end if
+    else if (this%unit /= unit) then
+      call fail(this, 'Call init() before changing input units.')
+    else if (this%state == completed) then
+      if (.not. this%stop_after_document) then
+        call fail(this, 'Initialize the parser before supplying input.')
+      else if (this%root == root_end) then
+        ! The scanner is between tokens and all containers have closed.
+        ! Preserve the source position, buffered input, and callback association.
+        this%root = root_value
+        this%saved_token_start = 0
+        this%state = active
+      end if
+    end if
+
+    stat = current_status(this)
+  end subroutine begin_unit_input
+
+  ! A failed input statement leaves its input item undefined. Read single
+  ! bytes so EOF does not discard a partially filled chunk.
+  logical function unit_input_available(this, limit) result(available)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: limit
+    character :: byte
+    character(512) :: iom
+    integer :: i, ios
+
+    available = this%unit_first <= this%unit_last
+    if (available .or. this%unit_at_eof) return
+    this%unit_first = 1
+    this%unit_last = 0
+    do i = 1, limit
+      read(this%unit, iostat=ios, iomsg=iom) byte
+      select case (ios)
+      case (0)
+        this%unit_buffer(i:i) = byte
+        this%unit_last = i
+      case (iostat_end)
+        this%unit_at_eof = .true.
+        exit
+      case default
+        call fail_io(this, 'Read', ios, iom)
+        return
+      end select
+    end do
+    available = this%unit_last > 0
+  end function unit_input_available
+
+  subroutine fail_io(this, operation, ios, iom)
+    class(fyajl_parser), intent(inout) :: this
+    character(*), intent(in) :: operation, iom
+    integer, intent(in) :: ios
+    character(32) :: code
+
+    write(code, '(i0)') ios
+    call fail(this, operation // ' failed (IOSTAT=' // trim(code) // '): ' // trim(iom))
+  end subroutine fail_io
+
+  ! Parse one buffer. Retain scanner and grammar state across calls so
+  ! tokens and containers can span buffers.
   ! Return the parser status in STAT. BYTES_CONSUMED gives the number of bytes
-  ! consumed from this buffer. COMPLETE_PARSE signals the end of input.
+  ! consumed from this buffer. FINISH_INPUT signals the end of input.
   !
   ! Parser state   Meaning
   ! uninitialized  Initial state before INIT.
@@ -295,15 +511,27 @@ contains
 
   integer function bytes_consumed(this)
     class(fyajl_parser), intent(in) :: this
-    bytes_consumed = this%used
+    bytes_consumed = 0
+    if (this%input_mode == buffer_input) bytes_consumed = this%used
   end function
+
+  subroutine complete_parse(this, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(out) :: stat
+
+    if (select_input_mode(this, buffer_input)) then
+      call finish_input(this, stat)
+    else
+      stat = FYAJL_STATUS_ERROR
+    end if
+  end subroutine complete_parse
 
   ! Signal end of input to SCAN_EOF and pass any final token to ACCEPT_TOKEN.
   ! All containers must be closed. In stop-after-document mode, EOF may
   ! also occur before a document begins.
   ! For a completed, failed, or canceled parser, return its existing status.
 
-  subroutine complete_parse(this, stat)
+  subroutine finish_input(this, stat)
 
     class(fyajl_parser), intent(inout) :: this
     integer, intent(out) :: stat
@@ -334,7 +562,7 @@ contains
 
     stat = current_status(this)
 
-  end subroutine complete_parse
+  end subroutine finish_input
 
   ! In stop-after-document mode, report whether completion delivered a
   ! document or reached EOF before one began.
@@ -362,7 +590,7 @@ contains
   !
   ! State          Expected input
   ! root_value     Top-level value.
-  ! root_end       Whitespace and end of input.
+  ! root_end       Whitespace, enabled comments, and end of input.
   ! object_first   String key or "}" for an empty object.
   ! object_key     String key after a comma.
   ! object_colon   ":" after a key.

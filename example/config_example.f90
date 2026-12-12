@@ -1,15 +1,13 @@
 !!
 !! Shared callbacks and file input for the configuration examples.
-!! READ_CONFIG fills chunks with one-character reads so a read that
-!! encounters EOF leaves the earlier bytes available to the parser.
-!! It prints the parser diagnostic for syntax errors and callback rejections.
+!! READ_CONFIG opens the input unit and prints the parser diagnostic on failure.
 !!
 !! SPDX-License-Identifier: MIT
 !!
 
 module config_example
 
-  use, intrinsic :: iso_fortran_env, only: error_unit, iostat_end, int64, real64
+  use, intrinsic :: iso_fortran_env, only: error_unit, int64, real64
   use fyajl_parser_type
   implicit none
   private
@@ -95,8 +93,7 @@ contains
     integer :: stat
     character(:), allocatable :: filename
     character(256) :: iom
-    character :: buffer(64)
-    integer :: arglen, lun, ios, n
+    integer :: arglen, lun, ios
 
     if (command_argument_count() /= 1) then
       write(error_unit, '(a)') 'usage: ' // program_name // ' input.json'
@@ -113,28 +110,7 @@ contains
     end if
 
     call parser%init(callbacks)
-    do
-      ! A read that encounters EOF leaves its input item undefined.
-      ! Read one character at a time to preserve the successful bytes.
-      n = 0
-      do while (n < size(buffer))
-        read(lun, iostat=ios, iomsg=iom) buffer(n+1)
-        if (ios /= 0) exit
-        n = n + 1
-      end do
-      if (ios /= 0 .and. ios /= iostat_end) then
-        write(error_unit, '(a)') trim(iom)
-        stop 1
-      end if
-      if (n > 0) then
-        call parser%parse(buffer(:n), stat)
-        if (stat /= FYAJL_STATUS_OK) exit
-      end if
-      if (ios == iostat_end) then
-        call parser%complete_parse(stat)
-        exit
-      end if
-    end do
+    call parser%parse(lun, stat)
     close(lun)
 
     if (stat /= FYAJL_STATUS_OK) then

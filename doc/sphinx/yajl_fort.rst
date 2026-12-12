@@ -5,8 +5,8 @@ The fyajl_parser_type module
 ============================
 
 The ``fyajl_parser_type`` module is an event-driven JSON parser written in
-Fortran 2018. Applications feed it successive input buffers and handle
-events with type-bound callbacks. Callbacks can populate application
+Fortran 2018. It reads from an open Fortran unit, a complete string, or
+application-supplied chunks. Type-bound callbacks can populate application
 data structures or reject input that violates application rules.
 
 Synopsis
@@ -162,6 +162,77 @@ Parsing
 Extend ``fyajl_callbacks``, implement its deferred bindings, then create
 a callback object and initialize the parser with it.
 
+The application owns the callback object. Declare it with ``target`` and
+keep it alive while the parser uses it. The parser's allocatable storage is
+released automatically. Calls on a single parser must not overlap or be
+made recursively from its callbacks.
+
+An input session starts with ``init``. The first input call selects unit,
+whole-string, or chunk input. Use ``init`` again before switching input
+methods or units. Intrinsic assignment copies parsing state and retains a
+reference to the same callback object. A copy of a unit parser also refers
+to the same external unit and its connection position.
+
+Parsing a string
+----------------
+
+Pass the complete document as a scalar default-character string.
+
+.. code-block:: fortran
+
+   call parser%init(callbacks)
+   call parser%parse(text, stat)
+
+The character overload of ``parse`` calls ``parse_string(text, stat)`` and
+signals EOF internally. It returns ``FYAJL_STATUS_OK`` after exactly one
+complete value, with optional whitespace and valid enabled comments.
+Call ``init`` before parsing another string. Whole-string input requires
+``FYAJL_STOP_AFTER_DOCUMENT`` to be disabled.
+
+Parsing a unit
+--------------
+
+Open the unit with ``access='stream'``, ``form='unformatted'``, and an
+action that permits reading. The application owns the connection.
+
+.. code-block:: fortran
+
+   open(newunit=unit, file=filename, status='old', action='read', &
+        access='stream', form='unformatted')
+   call parser%init(callbacks)
+   call parser%parse(unit, stat)
+   close(unit)
+
+The integer overload of ``parse`` calls ``parse_unit(unit, stat)``. In
+single-document mode it returns ``FYAJL_STATUS_OK`` after one complete
+value followed only by whitespace and valid enabled comments through EOF.
+The parser supplies its own input buffer and signals EOF internally.
+
+With ``FYAJL_STOP_AFTER_DOCUMENT`` enabled, each call to ``parse_unit``
+returns ``FYAJL_STATUS_DONE`` at a document boundary. Call it again with
+the same unit for the next document. The parser retains the unconsumed
+suffix of its input buffer and keeps source locations relative to the
+start of the session. EOF before another value starts returns
+``FYAJL_STATUS_NO_DOCUMENT``. A malformed comment or incomplete value
+returns ``FYAJL_STATUS_ERROR``.
+The unit's read position can be ahead of the document boundary because
+``parse_unit`` fills a chunk before parsing it. On a pipe, filling the
+chunk may wait for more input or EOF.
+
+In stop mode, ``next_document(unit, stat)`` can be called before the first
+document or after ``FYAJL_STATUS_DONE``. It skips whitespace and enabled
+comments without invoking callbacks, using the buffered suffix first.
+It returns ``FYAJL_STATUS_OK`` with the first prospective input byte
+buffered, ``FYAJL_STATUS_NO_DOCUMENT`` at EOF, or ``FYAJL_STATUS_ERROR``
+on failure. After ``FYAJL_STATUS_OK``, the
+caller can prepare callback storage and call ``parse_unit`` to parse the
+value. The parser reads forward without seeking, so the caller must keep
+the same unit connection and let the parser manage its input position for
+the duration of the session.
+
+Supplying chunks
+----------------
+
 .. code-block:: fortran
 
    type(my_callbacks), target :: callbacks
@@ -169,21 +240,16 @@ a callback object and initialize the parser with it.
    integer :: stat
 
    call parser%init(callbacks)
-   call parser%parse(buffer, stat)
+   call parser%parse_buffer(buffer, stat)
    ! Check stat after each chunk.
    call parser%complete_parse(stat)
-
-The application owns the callback object. Declare it with ``target`` and
-keep it alive while the parser uses it. The parser's allocatable storage is
-released automatically. Intrinsic assignment copies parsing state and retains
-a reference to the same callback object. To use separate callback state,
-initialize each parser with its own object. Calls on a single parser must
-not overlap or be made recursively from its callbacks.
 
 ``buffer`` may be a scalar default-character string or a rank-one array of
 length-one default characters. Chunks may end at any byte, and callers may
 reuse the buffer after each call. An empty buffer has no effect on an
-initialized, active parser.
+initialized, active parser beyond selecting chunk input for the session.
+Change existing calls from ``parse(buffer, stat)`` to
+``parse_buffer(buffer, stat)`` when migrating to this interface.
 
 Call ``complete_parse`` to signal end of input. Completion can deliver a
 final bare number or literal. With ``FYAJL_STOP_AFTER_DOCUMENT`` disabled,
@@ -194,16 +260,16 @@ the same terminal status. Call ``init`` before starting
 another document after completion, error, or cancellation.
 
 ``parser%bytes_consumed()`` gives the number of bytes accepted by the scanner
-in the latest ``parse`` call. It includes recognized bytes that led to grammar
+in the latest ``parse_buffer`` call. It includes recognized bytes that led to grammar
 errors or cancellation, such as a closing quote. A rejected lexical byte or
 an unconsumed delimiter is excluded. Completion leaves the latest count in
-place.
+place. The count is zero for unit and whole-string input.
 
 Error handling
 --------------
 
-``parse`` and ``complete_parse`` return a default integer status. Use the
-named constants in comparisons or ``select case``. When migrating from
+The parsing methods return a default integer status. Use the named
+constants in comparisons or ``select case``. When migrating from
 fYAJL 1.x, replace ``type(fyajl_status)`` declarations with ``integer``.
 
 ``FYAJL_STATUS_OK`` (``0``)
@@ -216,7 +282,7 @@ fYAJL 1.x, replace ``type(fyajl_status)`` declarations with ``integer``.
   The parser accepted a complete document with ``FYAJL_STOP_AFTER_DOCUMENT``
   enabled.
 ``FYAJL_STATUS_NO_DOCUMENT`` (``4``)
-  ``complete_parse()`` reached EOF before a document began with
+  The parser reached EOF before a document began with
   ``FYAJL_STOP_AFTER_DOCUMENT`` enabled.
 
 Use ``parser%get_error()`` to get a diagnostic string for the application
@@ -239,7 +305,9 @@ explanation on a single line.
 Pass ``verbose=.false.`` for just the explanation. When migrating from
 fYAJL 1.x, replace ``fyajl_get_error(parser)`` with ``parser%get_error()``.
 The parser retains the source context, so the method takes only the
-optional ``verbose`` argument.
+optional ``verbose`` argument. A read failure reports ``FYAJL_STATUS_ERROR``
+with the runtime's ``IOSTAT`` and ``IOMSG`` in the explanation, without a
+source location.
 
 Parsing options
 ---------------
@@ -257,7 +325,7 @@ argument to ``init``. Combine flags with ``ior`` or ``iany``.
 Omit ``options`` or pass zero for strict JSON with UTF-8 validation.
 Every call to ``init`` sets a new configuration. If the mask contains
 unsupported bits, ``init`` records a parser error. Use ``get_error()``
-to read the diagnostic. The next ``parse`` or ``complete_parse`` call
+to read the diagnostic. The next parsing or completion call
 returns ``FYAJL_STATUS_ERROR``.
 
 ``FYAJL_ALLOW_COMMENTS``
@@ -270,23 +338,24 @@ returns ``FYAJL_STATUS_ERROR``.
   Permit ``!`` line comments.
 ``FYAJL_STOP_AFTER_DOCUMENT``
   Return ``FYAJL_STATUS_DONE`` at the end of the document, including when
-  it ends at the end of a chunk. ``bytes_consumed()`` gives the number
-  of bytes accepted from that chunk. The remaining bytes, including any
-  whitespace after the document, are available to the caller.
+  it ends at the end of a chunk. For chunk input, ``bytes_consumed()``
+  gives the number of bytes accepted from that chunk and identifies the
+  start of the remaining input.
 
   A top-level number may need the next byte to establish its boundary.
-  That byte remains unconsumed, so ``parse`` can return ``FYAJL_STATUS_DONE``
-  with zero bytes consumed from the latest chunk. If the input source
+  That byte remains unconsumed, so ``parse_buffer`` can return
+  ``FYAJL_STATUS_DONE`` with zero bytes consumed from the latest chunk.
+  If the caller's chunk input
   reaches EOF before ``FYAJL_STATUS_DONE``, call ``complete_parse()``. It
   reports ``FYAJL_STATUS_DONE`` for a complete document or
   ``FYAJL_STATUS_NO_DOCUMENT`` if the input was empty or contained only
   whitespace and valid enabled comments. Incomplete documents and
   malformed comments return ``FYAJL_STATUS_ERROR``.
 
-  To parse a successive document, save the consumed-byte count and skip
-  JSON whitespace in the remaining input. When the next document begins,
-  initialize the parser with the appropriate callback storage and options
-  mask before passing its input to ``parse``.
+  For another document from chunk input, save the consumed-byte count,
+  initialize the parser with the appropriate callbacks and options, and
+  pass the unconsumed suffix to ``parse_buffer``. With unit input, call
+  ``parse_unit`` again on the same unit.
 ``FYAJL_ALLOW_TRAILING_COMMAS``
   Permit one final comma in a nonempty array or object, such as ``[1,]``.
 ``FYAJL_ALLOW_LEADING_DECIMAL_POINT``
@@ -331,10 +400,10 @@ Start with ``example/run-config.f90``. Its ``map_key`` callback selects a
 setting, and the typed value callbacks validate and store it.
 
 All three examples share ``read_config`` in ``example/config_example.f90``.
-It opens the file for unformatted stream input, feeds each chunk to the
-parser, including the final short chunk, and calls ``complete_parse`` at EOF.
+It opens the file for unformatted stream input and passes the unit to
+``parser%parse``.
 
-.. warning::
+.. note::
 
    When a ``READ`` returns ``IOSTAT_END``, every item in that statement's
    input list becomes undefined. A single ``READ`` of an array therefore
@@ -342,9 +411,8 @@ parser, including the final short chunk, and calls ``complete_parse`` at EOF.
    transferred. See the `Fortran 2018 draft, section 12.11.3
    <https://j3-fortran.org/doc/year/18/18-007r1.pdf#page=270>`_.
 
-   Read one character per statement and pass only the bytes from successful
-   reads to the parser. The read that encounters EOF affects only the
-   element it attempted to fill.
+   The unit reader uses one character per read and passes only bytes from
+   successful reads to the parser, including those in the final short chunk.
 
 .. literalinclude:: ../../example/config_example.f90
    :language: fortran
