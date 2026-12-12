@@ -58,7 +58,7 @@ Using fYAJL in your CMake project
 
 The installation includes the library, the Fortran module file, and the
 CMake package configuration. Use a Fortran compiler compatible with the
-installed :ref:`fyajl_parser_type <yajl_fort>` module file. In your application's
+installed :ref:`fyajl_parser_type <fyajl>` module file. In your application's
 ``CMakeLists.txt``, enable Fortran and link to the imported target.
 
 .. code-block:: cmake

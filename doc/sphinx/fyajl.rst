@@ -1,4 +1,4 @@
-.. _yajl_fort:
+.. _fyajl:
 
 ============================
 The fyajl_parser_type module

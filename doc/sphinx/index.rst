@@ -14,7 +14,7 @@ fYAJL is distributed under the :doc:`MIT license <license>`.
    :caption: Contents:
 
    build
-   yajl_fort
+   fyajl
 
 .. Indices and tables
    ==================
