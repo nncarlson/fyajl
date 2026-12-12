@@ -17,68 +17,68 @@ module config_example
   type, extends(fyajl_callbacks) :: example_callbacks
   contains
     ! The required callbacks below reject every parsing event by default.
-    procedure :: start_map => unexpected_object
-    procedure :: end_map => unexpected_object
+    procedure :: start_object => unexpected_object
+    procedure :: end_object => unexpected_object
     procedure :: start_array => unexpected_array
     procedure :: end_array => unexpected_array
-    procedure :: map_key => unexpected_key
+    procedure :: member_name => unexpected_key
     procedure :: null_value => unexpected_null
     procedure :: logical_value => unexpected_logical
     procedure :: integer_value => unexpected_integer
-    procedure :: double_value => unexpected_real
+    procedure :: real_value => unexpected_real
     procedure :: string_value => unexpected_string
   end type example_callbacks
 
 contains
 
   subroutine unexpected_object(this, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     message = 'unexpected object'
   end subroutine unexpected_object
 
   subroutine unexpected_array(this, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     message = 'unexpected array'
   end subroutine unexpected_array
 
   subroutine unexpected_key(this, value, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected key'
   end subroutine unexpected_key
 
   subroutine unexpected_null(this, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     message = 'unexpected null value'
   end subroutine unexpected_null
 
   subroutine unexpected_logical(this, value, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     logical, intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected logical value'
   end subroutine unexpected_logical
 
   subroutine unexpected_integer(this, value, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected integer'
   end subroutine unexpected_integer
 
   subroutine unexpected_real(this, value, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected real number'
   end subroutine unexpected_real
 
   subroutine unexpected_string(this, value, message)
-    class(example_callbacks) :: this
+    class(example_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     message = 'unexpected string'
@@ -110,7 +110,7 @@ contains
     end if
 
     call parser%init(callbacks)
-    call parser%parse(lun, stat)
+    call parser%parse_unit(lun, stat)
     close(lun)
 
     if (stat /= FYAJL_STATUS_OK) then

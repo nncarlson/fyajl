@@ -1,6 +1,6 @@
 !!
 !! This example defines a derived type for run settings and fills a
-!! variable of that type from a JSON object. MAP_KEY selects the field,
+!! variable of that type from a JSON object. MEMBER_NAME selects the field,
 !! and the typed value callbacks validate and store it. A misspelled
 !! key or a nonpositive max_steps is rejected as soon as it arrives,
 !! even when the JSON is syntactically valid.
@@ -30,38 +30,38 @@ module run_config_reader
     integer :: key = 0
   contains
     ! The run configuration grammar uses the following parsing events.
-    procedure :: start_map
-    procedure :: end_map
-    procedure :: map_key
+    procedure :: start_object
+    procedure :: end_object
+    procedure :: member_name
     procedure :: integer_value
-    procedure :: double_value
+    procedure :: real_value
     procedure :: logical_value
   end type
 
 contains
 
-  subroutine start_map(this, message)
-    class(run_config_callbacks) :: this
+  subroutine start_object(this, message)
+    class(run_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (this%in_object) then
       message = 'run config fields must be scalar values'
       return
     end if
     this%in_object = .true.
-  end subroutine start_map
+  end subroutine start_object
 
-  subroutine end_map(this, message)
-    class(run_config_callbacks) :: this
+  subroutine end_object(this, message)
+    class(run_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (.not.all(this%seen)) then
       message = 'run config requires max_steps, tolerance, and verbose'
       return
     end if
     this%in_object = .false.
-  end subroutine end_map
+  end subroutine end_object
 
-  subroutine map_key(this, value, message)
-    class(run_config_callbacks) :: this
+  subroutine member_name(this, value, message)
+    class(run_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     this%key = 0
@@ -82,10 +82,10 @@ contains
       return
     end if
     this%seen(this%key) = .true.
-  end subroutine map_key
+  end subroutine member_name
 
   subroutine integer_value(this, value, message)
-    class(run_config_callbacks) :: this
+    class(run_config_callbacks), intent(inout) :: this
     integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     select case (this%key)
@@ -96,14 +96,14 @@ contains
       end if
       this%config%max_steps = value
     case (tolerance_key)
-      call this%double_value(real(value, real64), message)
+      call this%real_value(real(value, real64), message)
     case default
       message = 'an integer is only valid for max_steps or tolerance'
     end select
   end subroutine integer_value
 
-  subroutine double_value(this, value, message)
-    class(run_config_callbacks) :: this
+  subroutine real_value(this, value, message)
+    class(run_config_callbacks), intent(inout) :: this
     real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (this%key /= tolerance_key) then
@@ -115,10 +115,10 @@ contains
       return
     end if
     this%config%tolerance = value
-  end subroutine double_value
+  end subroutine real_value
 
   subroutine logical_value(this, value, message)
-    class(run_config_callbacks) :: this
+    class(run_config_callbacks), intent(inout) :: this
     logical, intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (this%key /= verbose_key) then

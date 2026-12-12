@@ -68,7 +68,7 @@ where it expected a colon.
 ```text
 JSON syntax error (line 2, byte column 15, byte 17)
   "max_steps" 100,
-              ^ Expected ":" after the object key.
+              ^ Expected ":" after the object key
 ```
 
 ### Configuration error

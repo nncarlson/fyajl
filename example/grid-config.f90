@@ -29,39 +29,39 @@ module grid_config_reader
     integer :: key = 0, ncells = 0
   contains
     ! The grid configuration grammar uses the following parsing events.
-    procedure :: start_map
-    procedure :: end_map
-    procedure :: map_key
+    procedure :: start_object
+    procedure :: end_object
+    procedure :: member_name
     procedure :: start_array
     procedure :: end_array
     procedure :: integer_value
-    procedure :: double_value
+    procedure :: real_value
   end type
 
 contains
 
-  subroutine start_map(this, message)
-    class(grid_config_callbacks) :: this
+  subroutine start_object(this, message)
+    class(grid_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (this%in_object) then
       message = 'nested objects are not valid in a grid config'
       return
     end if
     this%in_object = .true.
-  end subroutine start_map
+  end subroutine start_object
 
-  subroutine end_map(this, message)
-    class(grid_config_callbacks) :: this
+  subroutine end_object(this, message)
+    class(grid_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (.not.all(this%seen)) then
       message = 'grid config requires cells and spacing'
       return
     end if
     this%in_object = .false.
-  end subroutine end_map
+  end subroutine end_object
 
-  subroutine map_key(this, value, message)
-    class(grid_config_callbacks) :: this
+  subroutine member_name(this, value, message)
+    class(grid_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     this%key = 0
@@ -80,10 +80,10 @@ contains
       return
     end if
     this%seen(this%key) = .true.
-  end subroutine map_key
+  end subroutine member_name
 
   subroutine start_array(this, message)
-    class(grid_config_callbacks) :: this
+    class(grid_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (this%key /= cells_key .or. this%in_cells) then
       message = 'only the cells field can contain an array'
@@ -93,7 +93,7 @@ contains
   end subroutine start_array
 
   subroutine end_array(this, message)
-    class(grid_config_callbacks) :: this
+    class(grid_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (this%ncells /= size(this%config%cells)) then
       message = 'cells requires two dimensions'
@@ -103,11 +103,11 @@ contains
   end subroutine end_array
 
   subroutine integer_value(this, value, message)
-    class(grid_config_callbacks) :: this
+    class(grid_config_callbacks), intent(inout) :: this
     integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (.not. this%in_cells) then
-      call this%double_value(real(value, real64), message)
+      call this%real_value(real(value, real64), message)
       return
     end if
     if (this%ncells == size(this%config%cells)) then
@@ -122,8 +122,8 @@ contains
     this%config%cells(this%ncells) = value
   end subroutine integer_value
 
-  subroutine double_value(this, value, message)
-    class(grid_config_callbacks) :: this
+  subroutine real_value(this, value, message)
+    class(grid_config_callbacks), intent(inout) :: this
     real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (this%in_cells) then
@@ -139,7 +139,7 @@ contains
       return
     end if
     this%config%spacing = value
-  end subroutine double_value
+  end subroutine real_value
 
 end module grid_config_reader
 

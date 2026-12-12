@@ -1,3 +1,8 @@
+/* Indent method descriptions beneath their signatures. */
+.method-description {
+  margin-left: 2em;
+}
+
 /* Scale Furo's document headings while preserving their proportions. */
 article[role="main"] {
   --fyajl-heading-scale: 0.85;

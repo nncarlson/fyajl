@@ -12,40 +12,40 @@ module fyajl_parser_type
 
   type, abstract, public :: fyajl_callbacks
   contains
-    procedure(cb_no_args), deferred :: start_map, end_map, null_value, start_array, end_array
-    procedure(cb_string), deferred :: map_key, string_value
+    procedure(cb_no_args), deferred :: start_object, end_object, null_value, start_array, end_array
+    procedure(cb_string), deferred :: member_name, string_value
     procedure(cb_logical), deferred :: logical_value
     procedure(cb_integer), deferred :: integer_value
-    procedure(cb_double), deferred :: double_value
+    procedure(cb_real), deferred :: real_value
   end type fyajl_callbacks
 
   abstract interface
     subroutine cb_no_args (this, message)
       import fyajl_callbacks
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       character(:), allocatable, intent(out) :: message
     end subroutine
     subroutine cb_integer (this, value, message)
       import fyajl_callbacks, int64
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       integer(int64), intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
-    subroutine cb_double (this, value, message)
+    subroutine cb_real (this, value, message)
       import fyajl_callbacks, real64
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       real(real64), intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
     subroutine cb_logical (this, value, message)
       import fyajl_callbacks
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       logical, intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
     subroutine cb_string (this, value, message)
       import fyajl_callbacks
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       character(*), intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
@@ -155,10 +155,11 @@ module fyajl_parser_type
     type(source_excerpt) :: saved_token_excerpt
     type(parser_diagnostic) :: diagnostic
   contains
-    procedure :: init, complete_parse, bytes_consumed, get_error, parse_unit, parse_string, next_document
+    procedure :: complete_parse, bytes_consumed, get_error, parse_unit, parse_string, next_document
+    procedure, private :: init_default, init_with_options
     procedure, private :: parse_buffer_string, parse_buffer_array
+    generic :: init => init_default, init_with_options
     generic :: parse_buffer => parse_buffer_string, parse_buffer_array
-    generic :: parse => parse_unit, parse_string
   end type
 
 contains
@@ -169,26 +170,36 @@ contains
     string = 'development'
   end function fyajl_get_version
 
-  subroutine init(this, callbacks, options)
+  subroutine init_default(this, callbacks)
     class(fyajl_parser), intent(out) :: this
     class(fyajl_callbacks), intent(in), target :: callbacks
-    integer, intent(in), optional :: options
 
     this%callbacks => callbacks
     this%state = active
-    if (.not. present(options)) return
+  end subroutine init_default
+
+  subroutine init_with_options(this, callbacks, options, stat)
+    class(fyajl_parser), intent(out) :: this
+    class(fyajl_callbacks), intent(in), target :: callbacks
+    integer, intent(in) :: options
+    integer, intent(out) :: stat
+
     if (iand(options, not(known_options)) /= 0) then
-      call fail(this, 'Unsupported parser option bits.')
+      call fail(this, 'Unsupported parser option bits')
+      stat = FYAJL_STATUS_ERROR
       return
     end if
 
+    this%callbacks => callbacks
+    this%state = active
     this%lexer%allow_comments = iand(options, FYAJL_ALLOW_COMMENTS) /= 0
     this%lexer%validate_utf8 = iand(options, FYAJL_DONT_VALIDATE_STRINGS) == 0
     this%stop_after_document = iand(options, FYAJL_STOP_AFTER_DOCUMENT) /= 0
     this%lexer%allow_bang_comments = iand(options, FYAJL_ALLOW_BANG_COMMENTS) /= 0
     this%allow_trailing_commas = iand(options, FYAJL_ALLOW_TRAILING_COMMAS) /= 0
     this%lexer%allow_leading_point = iand(options, FYAJL_ALLOW_LEADING_DECIMAL_POINT) /= 0
-  end subroutine init
+    stat = FYAJL_STATUS_OK
+  end subroutine init_with_options
 
   subroutine parse_string(this, text, stat)
     class(fyajl_parser), intent(inout) :: this
@@ -200,7 +211,7 @@ contains
       return
     end if
     if (this%state == active .and. this%stop_after_document) then
-      call fail(this, 'parse_string() requires FYAJL_STOP_AFTER_DOCUMENT to be disabled.')
+      call fail(this, 'parse_string() requires FYAJL_STOP_AFTER_DOCUMENT to be disabled')
       stat = FYAJL_STATUS_ERROR
       return
     end if
@@ -239,7 +250,7 @@ contains
     selected = this%input_mode == input_unselected .or. this%input_mode == mode
     if (.not. selected) then
       this%used = 0
-      call fail(this, 'Call init() before changing input methods.')
+      call fail(this, 'Call init() before changing input methods')
     else if (this%state == active) then
       this%input_mode = mode
     end if
@@ -285,7 +296,7 @@ contains
     call begin_unit_input(this, unit, stat)
     if (stat /= FYAJL_STATUS_OK) return
     if (.not. this%stop_after_document) then
-      call fail(this, 'next_document() requires FYAJL_STOP_AFTER_DOCUMENT.')
+      call fail(this, 'next_document() requires FYAJL_STOP_AFTER_DOCUMENT')
       stat = FYAJL_STATUS_ERROR
       return
     end if
@@ -293,7 +304,7 @@ contains
     ! Use any buffered suffix first. Read only as needed once it runs out.
     do while (unit_input_available(this, 1))
       if (this%position%byte == huge(this%position%byte)) then
-        call fail(this, 'Input exceeds the source position range.', this%position)
+        call fail(this, 'Input exceeds the source position range', this%position)
         call capture_excerpt(this, '', .false.)
         exit
       end if
@@ -333,7 +344,7 @@ contains
       stat = FYAJL_STATUS_ERROR
       return
     end if
-    if (this%state == uninitialized) call fail(this, 'Initialize the parser before supplying input.')
+    if (this%state == uninitialized) call fail(this, 'Initialize the parser before supplying input')
     if (this%state == failed .or. this%state == canceled) then
       stat = current_status(this)
       return
@@ -344,25 +355,25 @@ contains
       if (ios /= 0) then
         call fail_io(this, 'Unit inquiry', ios, iom)
       else if (.not. opened) then
-        call fail(this, 'Input unit is not open.')
+        call fail(this, 'Input unit is not open')
       else if (access /= 'STREAM' .or. form /= 'UNFORMATTED') then
-        call fail(this, 'Input unit must have unformatted stream access.')
+        call fail(this, 'Input unit must have unformatted stream access')
       else if (action /= 'READ' .and. action /= 'READWRITE') then
-        call fail(this, 'Input unit is not open for reading.')
+        call fail(this, 'Input unit is not open for reading')
       else
         this%unit = unit
         allocate(this%unit_buffer, stat=ios)
         if (ios == 0) then
           this%unit_buffer = ''
         else
-          call fail(this, 'Unable to allocate the unit input buffer.')
+          call fail(this, 'Unable to allocate the unit input buffer')
         end if
       end if
     else if (this%unit /= unit) then
-      call fail(this, 'Call init() before changing input units.')
+      call fail(this, 'Call init() before changing input units')
     else if (this%state == completed) then
       if (.not. this%stop_after_document) then
-        call fail(this, 'Initialize the parser before supplying input.')
+        call fail(this, 'Initialize the parser before supplying input')
       else if (this%root == root_end) then
         ! The scanner is between tokens and all containers have closed.
         ! Preserve the source position, buffered input, and callback association.
@@ -448,16 +459,16 @@ contains
       stat = current_status(this)
       return
     case (uninitialized, completed)
-      call fail(this, 'Initialize the parser before supplying input.')
+      call fail(this, 'Initialize the parser before supplying input')
       stat = FYAJL_STATUS_ERROR
       return
     end select
 
     ! Guard both byte counters against overflow on extremely large inputs.
     if (length > huge(this%used)) then
-      call fail(this, 'Input buffer exceeds the per-call byte limit.', this%position)
+      call fail(this, 'Input buffer exceeds the per-call byte limit', this%position)
     else if (length > huge(this%position%byte) - this%position%byte) then
-      call fail(this, 'Input exceeds the source position range.', this%position)
+      call fail(this, 'Input exceeds the source position range', this%position)
     end if
 
     ! Scan the buffer one byte at a time. Advance only when SCAN_BYTE
@@ -550,14 +561,14 @@ contains
         if (this%depth /= 0) then
           call fail(this, 'End of input. ' // expected_input(this%stack(this%depth)), this%position, syntax_error)
         else if (this%root == root_value .and. .not. this%stop_after_document) then
-          call fail(this, 'Expected a JSON value before end of input.', this%position, syntax_error)
+          call fail(this, 'Expected a JSON value before end of input', this%position, syntax_error)
         else
           this%state = completed
         end if
       end if
       if (this%state /= completed) call capture_excerpt(this, '', .false.)
     case (uninitialized)
-      call fail(this, 'Initialize the parser before completing it.')
+      call fail(this, 'Initialize the parser before completing it')
     end select
 
     stat = current_status(this)
@@ -693,7 +704,7 @@ contains
     integer :: capacity, ios
 
     if (this%depth == depth_limit) then
-      call fail(this, 'JSON nesting depth exceeds the parser limit.', this%lexer%token_start)
+      call fail(this, 'JSON nesting depth exceeds the parser limit', this%lexer%token_start)
       return
     end if
 
@@ -702,7 +713,7 @@ contains
     if (this%depth == capacity) then
       allocate(stack(min(depth_limit, max(16, 2*capacity))), stat=ios)
       if (ios /= 0) then
-        call fail(this, 'Unable to allocate JSON nesting storage.', this%lexer%token_start)
+        call fail(this, 'Unable to allocate JSON nesting storage', this%lexer%token_start)
         return
       end if
       if (this%depth > 0) stack(:this%depth) = this%stack(:this%depth)
@@ -732,9 +743,9 @@ contains
 
     select case (token)
     case (map_open)
-      call this%callbacks%start_map(message)
+      call this%callbacks%start_object(message)
     case (map_close)
-      call this%callbacks%end_map(message)
+      call this%callbacks%end_object(message)
     case (array_open)
       call this%callbacks%start_array(message)
     case (array_close)
@@ -745,7 +756,7 @@ contains
       call this%callbacks%logical_value(token == true_token, message)
     case (string_token)
       if (key) then
-        call this%callbacks%map_key(this%lexer%text(:this%lexer%length), message)
+        call this%callbacks%member_name(this%lexer%text(:this%lexer%length), message)
       else
         call this%callbacks%string_value(this%lexer%text(:this%lexer%length), message)
       end if
@@ -753,17 +764,17 @@ contains
       if (this%lexer%number_state == number_zero .or. this%lexer%number_state == number_whole) then
         read(this%lexer%text(:this%lexer%length), *, iostat=ios) integer_value
         if (ios /= 0) then
-          call fail(this, 'Integer outside signed 64-bit range.', this%lexer%token_start)
+          call fail(this, 'Integer outside signed 64-bit range', this%lexer%token_start)
           return
         end if
         call this%callbacks%integer_value(integer_value, message)
       else
         call convert_real(this%lexer%text(:this%lexer%length), real_value, ios)
         if (ios /= 0) then
-          call fail(this, 'Real out of range or conversion failed.', this%lexer%token_start)
+          call fail(this, 'Real out of range or conversion failed', this%lexer%token_start)
           return
         end if
-        call this%callbacks%double_value(real_value, message)
+        call this%callbacks%real_value(real_value, message)
       end if
     case default
       return
@@ -775,7 +786,7 @@ contains
         byte_code = iachar(message(i:i))
         if (byte_code < 32 .or. byte_code == 127) message(i:i) = ' '
       end do
-      if (message == '') message = 'Client canceled parsing.'
+      if (message == '') message = 'Client canceled parsing'
       call fail(this, message, this%lexer%token_start, validation_error)
     end if
 
@@ -827,21 +838,21 @@ contains
     character(64) :: message
     select case (expected)
     case (root_end)
-      message = 'Unexpected input after the top-level JSON value.'
+      message = 'Unexpected input after the top-level JSON value'
     case (object_first)
-      message = 'Expected an object key or "}".'
+      message = 'Expected an object key or "}"'
     case (object_key)
-      message = 'Expected an object key after ",".'
+      message = 'Expected an object key after ","'
     case (object_colon)
-      message = 'Expected ":" after the object key.'
+      message = 'Expected ":" after the object key'
     case (object_next)
-      message = 'Expected "," or "}" after the object value.'
+      message = 'Expected "," or "}" after the object value'
     case (array_first)
-      message = 'Expected an array value or "]".'
+      message = 'Expected an array value or "]"'
     case (array_next)
-      message = 'Expected "," or "]" after the array value.'
+      message = 'Expected "," or "]" after the array value'
     case default
-      message = 'Expected a JSON value.'
+      message = 'Expected a JSON value'
     end select
   end function expected_input
 
@@ -1180,7 +1191,7 @@ contains
       case ('*')
         this%state = block_comment
       case default
-        this%message = 'Expected "/" or "*" after "/".'
+        this%message = 'Expected "/" or "*" after "/"'
         this%error_at = position
         consumed = .false.
       end select
@@ -1279,7 +1290,7 @@ contains
           token = this%literal_token
           this%state = between_tokens
         else
-          this%message = 'Expected a delimiter after the JSON literal.'
+          this%message = 'Expected a delimiter after the JSON literal'
           this%error_at = position
         end if
       else if (byte == this%literal(this%literal_matched+1:this%literal_matched+1)) then
@@ -1289,7 +1300,7 @@ contains
           this%state = between_tokens
         end if
       else
-        this%message = 'Invalid JSON literal. Expected "' // trim(this%literal) // '".'
+        this%message = 'Invalid JSON literal. Expected "' // trim(this%literal) // '"'
         this%error_at = this%token_start
       end if
     end select
@@ -1352,7 +1363,7 @@ contains
       this%length = 0
       call this%scan_number(byte, position)
     case default
-      this%message = 'Unexpected byte in JSON input.'
+      this%message = 'Unexpected byte in JSON input'
       this%error_at = position
     end select
 
@@ -1387,7 +1398,7 @@ contains
         this%state = in_escape
       case default
         if (iachar(byte) < 32) then
-          this%message = 'Unescaped control byte in JSON string.'
+          this%message = 'Unescaped control byte in JSON string'
           this%error_at = position
         else
           call this%append_byte(byte, position)
@@ -1413,7 +1424,7 @@ contains
         this%state = in_unicode
         return
       case default
-        this%message = 'Invalid escape in JSON string.'
+        this%message = 'Invalid escape in JSON string'
       end select
 
       if (.not. allocated(this%message)) then
@@ -1443,7 +1454,7 @@ contains
       if (byte == backslash) then
         this%state = expect_low_u
       else
-        this%message = 'Expected a low surrogate after a high surrogate.'
+        this%message = 'Expected a low surrogate after a high surrogate'
         this%error_at = position
       end if
       return
@@ -1453,7 +1464,7 @@ contains
         this%unicode_digits = 0
         this%state = in_unicode
       else
-        this%message = 'Expected a low surrogate after a high surrogate.'
+        this%message = 'Expected a low surrogate after a high surrogate'
         this%error_at = position
       end if
       return
@@ -1467,7 +1478,7 @@ contains
     case ('a':'f')
       digit = iachar(byte) - iachar('a') + 10
     case default
-      this%message = 'Expected a hexadecimal digit in a Unicode escape.'
+      this%message = 'Expected a hexadecimal digit in a Unicode escape'
       this%error_at = position
       return
     end select
@@ -1478,7 +1489,7 @@ contains
     codepoint = this%unicode_unit
     if (this%high_surrogate /= 0) then
       if (codepoint < low_surrogate_first .or. codepoint > low_surrogate_last) then
-        this%message = 'Expected a low surrogate after a high surrogate.'
+        this%message = 'Expected a low surrogate after a high surrogate'
         this%error_at = position
         return
       end if
@@ -1489,7 +1500,7 @@ contains
       this%state = expect_low_backslash
       return
     else if (codepoint >= low_surrogate_first .and. codepoint <= low_surrogate_last) then
-      this%message = 'Unexpected low surrogate in a Unicode escape.'
+      this%message = 'Unexpected low surrogate in a Unicode escape'
       this%error_at = position
       return
     end if
@@ -1513,7 +1524,7 @@ contains
     code = iachar(byte)
     if (this%utf8_remaining > 0) then
       if (code < this%utf8_min .or. code > this%utf8_max) then
-        this%message = 'Invalid UTF-8 continuation byte in JSON string.'
+        this%message = 'Invalid UTF-8 continuation byte in JSON string'
         this%error_at = position
         return
       end if
@@ -1533,7 +1544,7 @@ contains
         if (code == 240) this%utf8_min = 144
         if (code == 244) this%utf8_max = 143
       case default
-        this%message = 'Invalid UTF-8 leading byte in JSON string.'
+        this%message = 'Invalid UTF-8 leading byte in JSON string'
         this%error_at = position
         return
       end select
@@ -1639,7 +1650,7 @@ contains
     else if (present(token)) then
       call this%finish_number(position, token)
     else
-      this%message = 'Invalid JSON number.'
+      this%message = 'Invalid JSON number'
       this%error_at = position
     end if
 
@@ -1658,7 +1669,7 @@ contains
       token = number_token
       this%state = between_tokens
     case default
-      this%message = 'Incomplete JSON number. Expected a digit.'
+      this%message = 'Incomplete JSON number. Expected a digit'
       this%error_at = position
     end select
 
@@ -1680,31 +1691,31 @@ contains
     case (between_tokens, line_comment)
       this%state = between_tokens
     case (after_slash)
-      this%message = 'Expected "/" or "*" before end of input.'
+      this%message = 'Expected "/" or "*" before end of input'
     case (block_comment, block_star)
-      this%message = 'Missing "*/" at end of input.'
+      this%message = 'Missing "*/" at end of input'
     case (in_string)
       if (this%utf8_remaining > 0) then
-        this%message = 'Truncated UTF-8 sequence.'
+        this%message = 'Truncated UTF-8 sequence'
       else
-        this%message = 'Missing closing quote.'
+        this%message = 'Missing closing quote'
       end if
     case (in_escape)
-      this%message = 'Incomplete string escape.'
+      this%message = 'Incomplete string escape'
     case (in_unicode)
-      this%message = 'Incomplete Unicode escape.'
+      this%message = 'Incomplete Unicode escape'
     case (expect_low_backslash, expect_low_u)
-      this%message = 'Missing low surrogate.'
+      this%message = 'Missing low surrogate'
     case (in_literal)
       if (this%literal_matched == this%literal_length) then
         token = this%literal_token
         this%state = between_tokens
       else
-        this%message = 'Incomplete literal. Expected "' // trim(this%literal) // '".'
+        this%message = 'Incomplete literal. Expected "' // trim(this%literal) // '"'
       end if
     case (in_number)
       call this%finish_number(position, token)
-      if (token == no_token) this%message = 'Expected a digit before end of input.'
+      if (token == no_token) this%message = 'Expected a digit before end of input'
     end select
 
   end subroutine scan_eof
@@ -1760,7 +1771,7 @@ contains
     integer :: capacity, ios
 
     if (this%length == token_limit) then
-      this%message = 'JSON token exceeds the token size limit.'
+      this%message = 'JSON token exceeds the token size limit'
       this%error_at = position
       this%error_kind = parser_error
       return
@@ -1769,7 +1780,7 @@ contains
     capacity = max(128, 2*this%length)
     allocate(character(min(token_limit, capacity)) :: text, stat=ios)
     if (ios /= 0) then
-      this%message = 'Unable to allocate JSON token storage.'
+      this%message = 'Unable to allocate JSON token storage'
       this%error_at = position
       this%error_kind = parser_error
       return

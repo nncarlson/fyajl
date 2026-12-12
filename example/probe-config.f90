@@ -30,18 +30,18 @@ module probe_config_reader
     ! The probe configuration grammar uses the following parsing events.
     procedure :: start_array
     procedure :: end_array
-    procedure :: start_map
-    procedure :: end_map
-    procedure :: map_key
+    procedure :: start_object
+    procedure :: end_object
+    procedure :: member_name
     procedure :: string_value
     procedure :: integer_value
-    procedure :: double_value
+    procedure :: real_value
   end type
 
 contains
 
   subroutine start_array(this, message)
-    class(probe_config_callbacks) :: this
+    class(probe_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (allocated(this%probes)) then
       message = 'unexpected nested array in the probe list'
@@ -51,12 +51,12 @@ contains
   end subroutine start_array
 
   subroutine end_array(this, message)
-    class(probe_config_callbacks) :: this
+    class(probe_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
   end subroutine end_array
 
-  subroutine start_map(this, message)
-    class(probe_config_callbacks) :: this
+  subroutine start_object(this, message)
+    class(probe_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (.not. allocated(this%probes) .or. this%in_probe) then
       message = 'each probe must be an object in the top-level array'
@@ -66,10 +66,10 @@ contains
     this%have_x = .false.
     this%key = 0
     if (allocated(this%current%name)) deallocate(this%current%name)
-  end subroutine start_map
+  end subroutine start_object
 
-  subroutine end_map(this, message)
-    class(probe_config_callbacks) :: this
+  subroutine end_object(this, message)
+    class(probe_config_callbacks), intent(inout) :: this
     character(:), allocatable, intent(out) :: message
     if (.not. allocated(this%current%name) .or. .not. this%have_x) then
       message = 'a probe requires both name and x'
@@ -78,10 +78,10 @@ contains
     ! Append only after this probe has been validated.
     this%probes = [this%probes, this%current]
     this%in_probe = .false.
-  end subroutine end_map
+  end subroutine end_object
 
-  subroutine map_key(this, value, message)
-    class(probe_config_callbacks) :: this
+  subroutine member_name(this, value, message)
+    class(probe_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     this%key = 0
@@ -99,10 +99,10 @@ contains
       message = 'duplicate probe field'
       return
     end if
-  end subroutine map_key
+  end subroutine member_name
 
   subroutine string_value(this, value, message)
-    class(probe_config_callbacks) :: this
+    class(probe_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     integer :: i
@@ -124,14 +124,14 @@ contains
   end subroutine string_value
 
   subroutine integer_value(this, value, message)
-    class(probe_config_callbacks) :: this
+    class(probe_config_callbacks), intent(inout) :: this
     integer(int64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
-    call this%double_value(real(value, real64), message)
+    call this%real_value(real(value, real64), message)
   end subroutine integer_value
 
-  subroutine double_value(this, value, message)
-    class(probe_config_callbacks) :: this
+  subroutine real_value(this, value, message)
+    class(probe_config_callbacks), intent(inout) :: this
     real(real64), intent(in) :: value
     character(:), allocatable, intent(out) :: message
     if (.not. this%in_probe .or. this%key /= x_key) then
@@ -140,7 +140,7 @@ contains
     end if
     this%current%x = value
     this%have_x = .true.
-  end subroutine double_value
+  end subroutine real_value
 
 end module probe_config_reader
 

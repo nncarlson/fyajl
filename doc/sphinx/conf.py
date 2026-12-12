@@ -17,6 +17,7 @@
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
 import subprocess
+import sys
 from os import environ
 from pathlib import Path
 
@@ -34,7 +35,8 @@ from pathlib import Path
 # Add any Sphinx extension module names here, as strings. They can be
 # extensions coming with Sphinx (named 'sphinx.ext.*') or your custom
 # ones.
-extensions = ['sphinx.ext.todo',
+sys.path.insert(0, str(Path(__file__).resolve().parent / '_ext'))
+extensions = ['method_doc', 'sphinx.ext.todo',
     'sphinx.ext.mathjax', 'sphinx.ext.graphviz']
 
 # Add any paths that contain templates here, relative to this directory.

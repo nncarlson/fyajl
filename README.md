@@ -28,7 +28,7 @@ disabled by default.
 - [Installation guide](https://fyajl.readthedocs.io/en/latest/build.html)
   covers getting the source, building and installing, and linking from a
   CMake project.
-- [Parser API](https://fyajl.readthedocs.io/en/latest/fyajl.html)
+- [Parser API](https://fyajl.readthedocs.io/en/latest/user_guide.html)
   describes the callbacks, parsing options, and error diagnostics.
 
 ## Installation
