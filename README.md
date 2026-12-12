@@ -1,30 +1,34 @@
 # fYAJL
 
-fYAJL is a pure Fortran streaming JSON parser that implements the
-[YAJL 2.1](https://github.com/lloyd/yajl) parsing features exposed by
-[YAJL-Fort 1.4](https://github.com/nncarlson/yajl-fort). It delivers SAX-style
-events through type-bound callbacks, allowing applications to populate their
-own data structures directly and enforce application-specific constraints
-during parsing, without constructing an intermediate JSON tree.
+fYAJL is a pure Fortran streaming JSON parser. It delivers SAX-style events
+through type-bound callbacks, allowing applications to populate their own data
+structures directly and enforce application-specific constraints during parsing,
+without constructing an intermediate JSON tree.
 
-fYAJL 1.0 is a drop-in source replacement for the `yajl_fort` parser interface
-in YAJL-Fort 1.4, replacing its dependency on the YAJL C library with a pure
-Fortran implementation. The original YAJL C library was last released in 2014
-and is currently unmaintained. Applications that use the `fyajl_emitter` writer
-or the separate `json` module can continue to use YAJL-Fort.
+fYAJL 2.0 introduces a new parser API in the `fyajl_parser_type` module. It
+provides methods for parsing a complete string, reading from an open unformatted
+stream unit, or accepting input incrementally in application-supplied buffers.
+Both syntax errors and callback validation failures are reported with source
+locations.
 
-Supported features include incremental input, UTF-8 validation, and Unicode
-escapes. For compatibility with YAJL 2.1, fYAJL supports options for comments,
-trailing data, and multiple or partial documents. Additional extensions include
-`!` comments, trailing commas, and leading decimal points. All nonstandard
-features are disabled by default.
+For applications that need the original `yajl_fort` parser interface,
+[fYAJL 1.0](https://github.com/nncarlson/fyajl/tree/v1.0) remains available
+as a drop-in source replacement for the parser in
+[YAJL-Fort 1.4](https://github.com/nncarlson/yajl-fort), without the YAJL C
+library dependency.
+
+Supported features include UTF-8 validation and Unicode escapes. The parser
+can stop at a document boundary and return control to the application with
+the remaining input available. Optional syntax extensions include comments,
+trailing commas, and leading decimal points. All nonstandard features are
+disabled by default.
 
 ## Documentation
 
-- [Installation guide](https://fyajl.readthedocs.io/en/stable/build.html)
+- [Installation guide](https://fyajl.readthedocs.io/en/latest/installation_guide.html)
   covers getting the source, building and installing, and linking from a
   CMake project.
-- [Parser API](https://fyajl.readthedocs.io/en/stable/yajl_fort.html)
+- [Parser API](https://fyajl.readthedocs.io/en/latest/user_guide.html)
   describes the callbacks, parsing options, and error diagnostics.
 
 ## Installation
@@ -60,9 +64,9 @@ fpm install --prefix /path/to/install
 
 ### Compile the source with your application
 
-Copy `src/yajl_fort.F90` and `LICENSE` from the prepared release archive
+Copy `src/fyajl_parser_type.F90` and `LICENSE` from the prepared release archive
 into your project and compile the Fortran file with your application.
-[Source-copy instructions](https://fyajl.readthedocs.io/en/stable/build.html#copy-the-source)
+[Source-copy instructions](https://fyajl.readthedocs.io/en/stable/installation_guide.html#copy-the-source)
 
 ## Examples
 

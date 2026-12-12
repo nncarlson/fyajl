@@ -38,17 +38,17 @@ work_dir=$(mktemp -d "$output_dir/.fyajl-release.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 git -C "$repo_root" archive --format=tar --prefix="$release_dir/" "$revision" | tar -xf - -C "$work_dir"
 
-source_file="$work_dir/$release_dir/src/yajl_fort.F90"
+source_file="$work_dir/$release_dir/src/fyajl_parser_type.F90"
 version_line="    string = 'development'"
 if [[ $(grep -Fxc -- "$version_line" "$source_file") != 1 ]]; then
-    die "Expected one development version declaration in src/yajl_fort.F90."
+    die "Expected one development version declaration in src/fyajl_parser_type.F90."
 fi
 sed "s/^$version_line$/    string = '$version'/" "$source_file" > "$work_dir/stamped.f90"
 mv -- "$work_dir/stamped.f90" "$source_file"
 
 cat > "$work_dir/check-version.f90" <<'FORTRAN'
 program check_version
-  use yajl_fort, only: fyajl_get_version
+  use fyajl_parser_type, only: fyajl_get_version
   implicit none
   print '(a)', fyajl_get_version()
 end program check_version

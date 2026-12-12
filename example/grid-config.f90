@@ -10,16 +10,16 @@
 
 module grid_config_reader
 
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   use config_example, only: example_callbacks
-  use yajl_fort, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND, FYAJL_CONTINUE_PARSING
   implicit none
   private
 
   integer, parameter :: cells_key = 1, spacing_key = 2
 
   type :: grid_config
-    integer(FYAJL_INTEGER_KIND) :: cells(2) = 0
-    real(FYAJL_REAL_KIND) :: spacing = 0
+    integer(int64) :: cells(2) = 0
+    real(real64) :: spacing = 0
   end type
 
   type, extends(example_callbacks), public :: grid_config_callbacks
@@ -29,40 +29,41 @@ module grid_config_reader
     integer :: key = 0, ncells = 0
   contains
     ! The grid configuration grammar uses the following parsing events.
-    procedure :: start_map
-    procedure :: end_map
-    procedure :: map_key
+    procedure :: start_object
+    procedure :: end_object
+    procedure :: member_name
     procedure :: start_array
     procedure :: end_array
     procedure :: integer_value
-    procedure :: double_value
+    procedure :: real_value
   end type
 
 contains
 
-  integer function start_map(this) result(code)
-    class(grid_config_callbacks) :: this
+  subroutine start_object(this, message)
+    class(grid_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (this%in_object) then
-      code = this%reject('nested objects are not valid in a grid config')
+      message = 'nested objects are not valid in a grid config'
       return
     end if
     this%in_object = .true.
-    code = FYAJL_CONTINUE_PARSING
-  end function start_map
+  end subroutine start_object
 
-  integer function end_map(this) result(code)
-    class(grid_config_callbacks) :: this
+  subroutine end_object(this, message)
+    class(grid_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (.not.all(this%seen)) then
-      code = this%reject('grid config requires cells and spacing')
+      message = 'grid config requires cells and spacing'
       return
     end if
     this%in_object = .false.
-    code = FYAJL_CONTINUE_PARSING
-  end function end_map
+  end subroutine end_object
 
-  integer function map_key(this, value) result(code)
-    class(grid_config_callbacks) :: this
+  subroutine member_name(this, value, message)
+    class(grid_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     this%key = 0
     select case (value)
     case ('cells')
@@ -71,75 +72,74 @@ contains
       this%key = spacing_key
     end select
     if (this%key == 0) then
-      code = this%reject('unknown grid config field "' // value // '"')
+      message = 'unknown grid config field'
       return
     end if
     if (this%seen(this%key)) then
-      code = this%reject('duplicate grid config field "' // value // '"')
+      message = 'duplicate grid config field'
       return
     end if
     this%seen(this%key) = .true.
-    code = FYAJL_CONTINUE_PARSING
-  end function map_key
+  end subroutine member_name
 
-  integer function start_array(this) result(code)
-    class(grid_config_callbacks) :: this
+  subroutine start_array(this, message)
+    class(grid_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (this%key /= cells_key .or. this%in_cells) then
-      code = this%reject('only the cells field can contain an array')
+      message = 'only the cells field can contain an array'
       return
     end if
     this%in_cells = .true.
-    code = FYAJL_CONTINUE_PARSING
-  end function start_array
+  end subroutine start_array
 
-  integer function end_array(this) result(code)
-    class(grid_config_callbacks) :: this
+  subroutine end_array(this, message)
+    class(grid_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (this%ncells /= size(this%config%cells)) then
-      code = this%reject('cells requires two dimensions')
+      message = 'cells requires two dimensions'
       return
     end if
     this%in_cells = .false.
-    code = FYAJL_CONTINUE_PARSING
-  end function end_array
+  end subroutine end_array
 
-  integer function integer_value(this, value) result(code)
-    class(grid_config_callbacks) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
+  subroutine integer_value(this, value, message)
+    class(grid_config_callbacks), intent(inout) :: this
+    integer(int64), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     if (.not. this%in_cells) then
-      code = this%double_value(real(value, FYAJL_REAL_KIND))
+      call this%real_value(real(value, real64), message)
       return
     end if
     if (this%ncells == size(this%config%cells)) then
-      code = this%reject('cells accepts only two dimensions')
+      message = 'cells accepts only two dimensions'
       return
     end if
     if (value <= 0) then
-      code = this%reject('each cell dimension must be positive')
+      message = 'each cell dimension must be positive'
       return
     end if
     this%ncells = this%ncells + 1
     this%config%cells(this%ncells) = value
-    code = FYAJL_CONTINUE_PARSING
-  end function integer_value
+  end subroutine integer_value
 
-  integer function double_value(this, value) result(code)
-    class(grid_config_callbacks) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+  subroutine real_value(this, value, message)
+    class(grid_config_callbacks), intent(inout) :: this
+    real(real64), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     if (this%in_cells) then
-      code = this%reject('cells must contain integers')
+      message = 'cells must contain integers'
       return
     end if
     if (this%key /= spacing_key) then
-      code = this%reject('cells must be an array and spacing must be a number')
+      message = 'cells must be an array and spacing must be a number'
       return
     end if
     if (value <= 0) then
-      code = this%reject('spacing must be positive')
+      message = 'spacing must be positive'
       return
     end if
     this%config%spacing = value
-    code = FYAJL_CONTINUE_PARSING
-  end function double_value
+  end subroutine real_value
 
 end module grid_config_reader
 

@@ -1,72 +1,69 @@
 !!
-!! YAJL_FORT -- Native streaming JSON parser with application callbacks.
+!! FYAJL_PARSER_TYPE -- Native streaming JSON parser with application callbacks.
 !!
 !! SPDX-License-Identifier: MIT
 !!
 
-module yajl_fort
+module fyajl_parser_type
 
-  use, intrinsic :: iso_fortran_env, only: int64, real64
+  use, intrinsic :: iso_fortran_env, only: int64, real64, iostat_end
   implicit none
   private
 
-  integer, parameter, public :: FYAJL_TERMINATE_PARSING = 0, FYAJL_CONTINUE_PARSING = 1
-  integer, parameter, public :: FYAJL_INTEGER_KIND = int64, FYAJL_REAL_KIND = real64
-
   type, abstract, public :: fyajl_callbacks
   contains
-    procedure(cb_no_args), deferred :: start_map, end_map, null_value, start_array, end_array
-    procedure(cb_string), deferred :: map_key, string_value
+    procedure(cb_no_args), deferred :: start_object, end_object, null_value, start_array, end_array
+    procedure(cb_string), deferred :: member_name, string_value
     procedure(cb_logical), deferred :: logical_value
     procedure(cb_integer), deferred :: integer_value
-    procedure(cb_double), deferred :: double_value
+    procedure(cb_real), deferred :: real_value
   end type fyajl_callbacks
 
   abstract interface
-    integer function cb_no_args (this)
+    subroutine cb_no_args (this, message)
       import fyajl_callbacks
-      class(fyajl_callbacks) :: this
-    end function
-    integer function cb_integer (this, value)
-      import fyajl_callbacks, FYAJL_INTEGER_KIND
-      class(fyajl_callbacks) :: this
-      integer(FYAJL_INTEGER_KIND), intent(in) :: value
-    end function
-    integer function cb_double (this, value)
-      import fyajl_callbacks, FYAJL_REAL_KIND
-      class(fyajl_callbacks) :: this
-      real(FYAJL_REAL_KIND), intent(in) :: value
-    end function
-    integer function cb_logical (this, value)
+      class(fyajl_callbacks), intent(inout) :: this
+      character(:), allocatable, intent(out) :: message
+    end subroutine
+    subroutine cb_integer (this, value, message)
+      import fyajl_callbacks, int64
+      class(fyajl_callbacks), intent(inout) :: this
+      integer(int64), intent(in) :: value
+      character(:), allocatable, intent(out) :: message
+    end subroutine
+    subroutine cb_real (this, value, message)
+      import fyajl_callbacks, real64
+      class(fyajl_callbacks), intent(inout) :: this
+      real(real64), intent(in) :: value
+      character(:), allocatable, intent(out) :: message
+    end subroutine
+    subroutine cb_logical (this, value, message)
       import fyajl_callbacks
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       logical, intent(in) :: value
-    end function
-    integer function cb_string (this, value)
+      character(:), allocatable, intent(out) :: message
+    end subroutine
+    subroutine cb_string (this, value, message)
       import fyajl_callbacks
-      class(fyajl_callbacks) :: this
+      class(fyajl_callbacks), intent(inout) :: this
       character(*), intent(in) :: value
-    end function
+      character(:), allocatable, intent(out) :: message
+    end subroutine
   end interface
 
-  type, public :: fyajl_status
-    private
-    integer :: value
-  contains
-    procedure, private :: status_eq, status_ne
-    generic :: operator(==) => status_eq
-    generic :: operator(/=) => status_ne
-  end type fyajl_status
+  integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2, &
+      FYAJL_STATUS_DONE = 3, FYAJL_STATUS_NO_DOCUMENT = 4
+  public :: fyajl_get_version
 
-  type(fyajl_status), parameter, public :: FYAJL_STATUS_OK = fyajl_status(0), &
-      FYAJL_STATUS_CLIENT_CANCELED = fyajl_status(1), FYAJL_STATUS_ERROR = fyajl_status(2)
-  public :: fyajl_get_error, fyajl_status_to_string, fyajl_get_version
-
-  integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_ALLOW_TRAILING_GARBAGE = 4, &
-      FYAJL_ALLOW_MULTIPLE_DOCUMENTS = 8, FYAJL_ALLOW_PARTIAL_DOCUMENT = 16, FYAJL_ALLOW_BANG_COMMENTS = 32, &
+  integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_STOP_AFTER_DOCUMENT = 4, &
+      FYAJL_ALLOW_BANG_COMMENTS = 32, &
       FYAJL_ALLOW_TRAILING_COMMAS = 64, FYAJL_ALLOW_LEADING_DECIMAL_POINT = 128
+  integer, parameter :: known_options = iany([FYAJL_ALLOW_COMMENTS, FYAJL_DONT_VALIDATE_STRINGS, &
+      FYAJL_STOP_AFTER_DOCUMENT, FYAJL_ALLOW_BANG_COMMENTS, FYAJL_ALLOW_TRAILING_COMMAS, FYAJL_ALLOW_LEADING_DECIMAL_POINT])
 
   integer, parameter :: uninitialized = 0, active = 1, completed = 2, failed = 3, canceled = 4
+  integer, parameter :: input_unselected = 0, buffer_input = 1, unit_input = 2, string_input = 3
+  integer, parameter :: syntax_error = 1, parser_error = 2, validation_error = 3
   integer, parameter :: root_value = 1, root_end = 2, object_first = 3, object_key = 4, &
       object_colon = 5, object_value = 6, object_next = 7, array_first = 8, array_value = 9, array_next = 10
 
@@ -78,8 +75,10 @@ module yajl_fort
   integer, parameter :: number_start = 1, number_minus = 2, number_zero = 3, number_whole = 4, &
       number_dot = 5, number_fraction = 6, number_e = 7, number_esign = 8, number_exponent = 9
 
-  integer, parameter :: depth_limit = 4096, token_limit = 64 * 1024 * 1024
-  integer, parameter :: excerpt_radius = 64, history_size = 2 * excerpt_radius
+  integer, parameter :: depth_limit = 4096, token_limit = 64 * 1024 * 1024, unit_buffer_size = 4096
+  integer, parameter :: excerpt_right_bytes = 64, excerpt_left_width = 32
+  integer, parameter :: excerpt_lookahead = excerpt_right_bytes + 4  ! inspect one more UTF-8 character
+  integer, parameter :: history_size = 2 * excerpt_right_bytes
   integer, parameter :: high_surrogate_first = int(z'D800'), low_surrogate_first = int(z'DC00'), &
       low_surrogate_last = int(z'DFFF')
   character, parameter :: tab = achar(9), lf = achar(10), cr = achar(13), backslash = achar(92)
@@ -87,6 +86,27 @@ module yajl_fort
   type :: source_position
     integer(int64) :: byte = 1, line = 1, column = 1
   end type
+
+  type :: source_excerpt
+    character(history_size + excerpt_left_width + 4 * excerpt_right_bytes + 6) :: text = ''
+    integer :: length = 0, caret_offset = 0
+  end type
+
+  type :: excerpt_character
+    character(4) :: text
+    integer :: byte_count, length, width
+  end type
+
+  type :: parser_diagnostic
+    character(:), allocatable :: message
+    integer :: kind = parser_error
+    logical :: has_position = .false.
+    type(source_position) :: position
+    type(source_excerpt) :: excerpt
+  contains
+    procedure :: set => set_diagnostic
+    procedure :: format => format_diagnostic
+  end type parser_diagnostic
 
   ! The scanner holds the state needed to turn a stream of bytes into JSON tokens.
   ! It can resume a partial token or comment in the next input buffer. Its reusable
@@ -103,12 +123,12 @@ module yajl_fort
     integer :: utf8_remaining = 0, utf8_min = 128, utf8_max = 191
     character(5) :: literal = ''
     integer :: literal_length = 0, literal_matched = 0, literal_token = no_token
-    ! Scanner routines expect a blank message on entry. A nonblank message
-    ! signals an error and causes the parser to stop scanning.
-    character(128) :: message = ''
+    ! Allocating the message signals an error and stops scanning.
+    character(:), allocatable :: message
     type(source_position) :: error_at
+    integer :: error_kind = syntax_error
   contains
-    procedure :: scan_byte, scan_eof
+    procedure :: scan_byte, scan_eof, scan_whitespace
     procedure :: start_token, scan_string, scan_number, finish_number, is_delimiter
     procedure :: scan_unicode, scan_utf8, append_utf8
     procedure :: append_byte, grow_text
@@ -118,23 +138,28 @@ module yajl_fort
     private
     class(fyajl_callbacks), pointer :: callbacks => null()
     integer :: state = uninitialized
-    logical :: started = .false., allow_trailing_commas = .false.
-    logical :: allow_trailing_garbage = .false.
-    logical :: allow_multiple_documents = .false., allow_partial_document = .false.
+    integer :: input_mode = input_unselected, unit = 0
+    logical :: unit_at_eof = .false.
+    character(unit_buffer_size), allocatable :: unit_buffer
+    integer :: unit_first = 1, unit_last = 0
+    logical :: allow_trailing_commas = .false.
+    logical :: stop_after_document = .false.
     type(scanner) :: lexer
     integer :: root = root_value
     integer, allocatable :: stack(:)
     integer :: depth = 0, used = 0
-    type(source_position) :: position, error_at
+    type(source_position) :: position
     logical :: previous_cr = .false.
     character :: history(history_size) = ' '
-    character(128) :: message = ''
-    character(8 * excerpt_radius + 8) :: excerpt = ''
-    integer :: excerpt_length = 0, caret_offset = 0
+    integer(int64) :: saved_token_start = 0
+    type(source_excerpt) :: saved_token_excerpt
+    type(parser_diagnostic) :: diagnostic
   contains
-    procedure :: init, complete_parse, set_option, unset_option, bytes_consumed
-    procedure, private :: parse_string, parse_array
-    generic :: parse => parse_string, parse_array
+    procedure :: complete_parse, bytes_consumed, get_error, parse_unit, parse_string, next_document
+    procedure, private :: init_default, init_with_options
+    procedure, private :: parse_buffer_string, parse_buffer_array
+    generic :: init => init_default, init_with_options
+    generic :: parse_buffer => parse_buffer_string, parse_buffer_array
   end type
 
 contains
@@ -145,94 +170,271 @@ contains
     string = 'development'
   end function fyajl_get_version
 
-  subroutine init(this, callbacks)
+  subroutine init_default(this, callbacks)
     class(fyajl_parser), intent(out) :: this
     class(fyajl_callbacks), intent(in), target :: callbacks
+
     this%callbacks => callbacks
     this%state = active
-  end subroutine
+  end subroutine init_default
 
-  subroutine set_option(this, option, stat)
-    class(fyajl_parser), intent(inout) :: this
-    integer, intent(in) :: option
-    type(fyajl_status), intent(out), optional :: stat
-    call configure(this, option, .true., stat)
-  end subroutine
+  subroutine init_with_options(this, callbacks, options, stat)
+    class(fyajl_parser), intent(out) :: this
+    class(fyajl_callbacks), intent(in), target :: callbacks
+    integer, intent(in) :: options
+    integer, intent(out) :: stat
 
-  subroutine unset_option(this, option, stat)
-    class(fyajl_parser), intent(inout) :: this
-    integer, intent(in) :: option
-    type(fyajl_status), intent(out), optional :: stat
-    call configure(this, option, .false., stat)
-  end subroutine
-
-  subroutine configure(this, option, enable, stat)
-
-    class(fyajl_parser), intent(inout) :: this
-    integer, intent(in) :: option
-    logical, intent(in) :: enable
-    type(fyajl_status), intent(out), optional :: stat
-
-    if (present(stat)) stat = FYAJL_STATUS_ERROR
-    if (this%state == failed .or. this%state == canceled) return
-    if (this%state == uninitialized) then
-      call fail(this, 'Initialize the parser before configuring it.', this%position)
-    else if (this%state /= active .or. this%started) then
-      call fail(this, 'Set parser options before supplying input.', this%position)
-    else
-      select case (option)
-      case (FYAJL_ALLOW_COMMENTS)
-        this%lexer%allow_comments = enable
-      case (FYAJL_DONT_VALIDATE_STRINGS)
-        this%lexer%validate_utf8 = .not. enable
-      case (FYAJL_ALLOW_TRAILING_GARBAGE)
-        this%allow_trailing_garbage = enable
-      case (FYAJL_ALLOW_MULTIPLE_DOCUMENTS)
-        this%allow_multiple_documents = enable
-      case (FYAJL_ALLOW_PARTIAL_DOCUMENT)
-        this%allow_partial_document = enable
-      case (FYAJL_ALLOW_BANG_COMMENTS)
-        this%lexer%allow_bang_comments = enable
-      case (FYAJL_ALLOW_TRAILING_COMMAS)
-        this%allow_trailing_commas = enable
-      case (FYAJL_ALLOW_LEADING_DECIMAL_POINT)
-        this%lexer%allow_leading_point = enable
-      case default
-        call fail(this, 'Unsupported parser option.', this%position)
-      end select
-    end if
-    if (this%state == failed) then
-      call capture_excerpt(this, '', .false.)
-    else if (present(stat)) then
-      stat = FYAJL_STATUS_OK
+    if (iand(options, not(known_options)) /= 0) then
+      call fail(this, 'Unsupported parser option bits')
+      stat = FYAJL_STATUS_ERROR
+      return
     end if
 
-  end subroutine configure
+    this%callbacks => callbacks
+    this%state = active
+    this%lexer%allow_comments = iand(options, FYAJL_ALLOW_COMMENTS) /= 0
+    this%lexer%validate_utf8 = iand(options, FYAJL_DONT_VALIDATE_STRINGS) == 0
+    this%stop_after_document = iand(options, FYAJL_STOP_AFTER_DOCUMENT) /= 0
+    this%lexer%allow_bang_comments = iand(options, FYAJL_ALLOW_BANG_COMMENTS) /= 0
+    this%allow_trailing_commas = iand(options, FYAJL_ALLOW_TRAILING_COMMAS) /= 0
+    this%lexer%allow_leading_point = iand(options, FYAJL_ALLOW_LEADING_DECIMAL_POINT) /= 0
+    stat = FYAJL_STATUS_OK
+  end subroutine init_with_options
 
-  subroutine parse_string(this, buffer, stat)
+  subroutine parse_string(this, text, stat)
+    class(fyajl_parser), intent(inout) :: this
+    character(*), intent(in) :: text
+    integer, intent(out) :: stat
+
+    if (.not. select_input_mode(this, string_input)) then
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+    if (this%state == active .and. this%stop_after_document) then
+      call fail(this, 'parse_string() requires FYAJL_STOP_AFTER_DOCUMENT to be disabled')
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+
+    call parse_input(this, len(text, kind=int64), text, stat)
+    if (stat == FYAJL_STATUS_OK) call finish_input(this, stat)
+  end subroutine parse_string
+
+  subroutine parse_buffer_string(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
     character(*), intent(in) :: buffer
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
     ! Sequence association views the scalar string as length-one characters.
-    call parse_input(this, len(buffer, kind=int64), buffer, stat)
+    if (select_input_mode(this, buffer_input)) then
+      call parse_input(this, len(buffer, kind=int64), buffer, stat)
+    else
+      stat = FYAJL_STATUS_ERROR
+    end if
   end subroutine
 
-  subroutine parse_array(this, buffer, stat)
+  subroutine parse_buffer_array(this, buffer, stat)
     class(fyajl_parser), intent(inout) :: this
     character, intent(in) :: buffer(:)
-    type(fyajl_status), intent(out) :: stat
-    call parse_input(this, size(buffer, kind=int64), buffer, stat)
+    integer, intent(out) :: stat
+    if (select_input_mode(this, buffer_input)) then
+      call parse_input(this, size(buffer, kind=int64), buffer, stat)
+    else
+      stat = FYAJL_STATUS_ERROR
+    end if
   end subroutine
 
-  ! Parse one buffer for either PARSE_STRING or PARSE_ARRAY. Retain scanner
-  ! and grammar state across calls so tokens and containers can span buffers.
+  logical function select_input_mode(this, mode) result(selected)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: mode
+
+    selected = this%input_mode == input_unselected .or. this%input_mode == mode
+    if (.not. selected) then
+      this%used = 0
+      call fail(this, 'Call init() before changing input methods')
+    else if (this%state == active) then
+      this%input_mode = mode
+    end if
+  end function select_input_mode
+
+  ! Feed chunks to the common parser and keep the unconsumed suffix for
+  ! the next call when stop mode reaches a document boundary.
+  subroutine parse_unit(this, unit, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: unit
+    integer, intent(out) :: stat
+    character(unit_buffer_size), allocatable :: buffer
+    integer(int64) :: count
+
+    call begin_unit_input(this, unit, stat)
+    if (stat /= FYAJL_STATUS_OK) return
+
+    do while (unit_input_available(this, unit_buffer_size))
+      count = int(this%unit_last - this%unit_first + 1, int64)
+      ! Pass the input separately from the parser without copying the suffix.
+      call move_alloc(this%unit_buffer, buffer)
+      call parse_input(this, count, buffer(this%unit_first:this%unit_last), stat)
+      call move_alloc(buffer, this%unit_buffer)
+      this%unit_first = this%unit_first + this%used
+      if (stat /= FYAJL_STATUS_OK) return
+    end do
+
+    call finish_input(this, stat)
+  end subroutine parse_unit
+
+  ! Scan leading whitespace and comments without starting a token or
+  ! invoking a callback. At EOF, finish_input can only report NO_DOCUMENT
+  ! or a bad comment because the scanner has not started a value.
+  subroutine next_document(this, unit, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: unit
+    integer, intent(out) :: stat
+    logical :: consumed
+    character :: byte
+    character(excerpt_lookahead) :: following
+    integer :: remaining, count
+
+    call begin_unit_input(this, unit, stat)
+    if (stat /= FYAJL_STATUS_OK) return
+    if (.not. this%stop_after_document) then
+      call fail(this, 'next_document() requires FYAJL_STOP_AFTER_DOCUMENT')
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+
+    ! Use any buffered suffix first. Read only as needed once it runs out.
+    do while (unit_input_available(this, 1))
+      if (this%position%byte == huge(this%position%byte)) then
+        call fail(this, 'Input exceeds the source position range', this%position)
+        call capture_excerpt(this, '', .false.)
+        exit
+      end if
+      byte = this%unit_buffer(this%unit_first:this%unit_first)
+      call this%lexer%scan_whitespace(byte, this%position, consumed)
+      if (allocated(this%lexer%message)) then
+        call fail(this, this%lexer%message, this%lexer%error_at, this%lexer%error_kind)
+        remaining = this%unit_last - this%unit_first + 1
+        count = int(min(int(remaining, int64), int(excerpt_lookahead, int64), huge(this%position%byte) - this%position%byte))
+        following = this%unit_buffer(this%unit_first:this%unit_first + count - 1)
+        call capture_excerpt(this, following(:count), remaining > count)
+        exit
+      end if
+      if (.not. consumed) exit
+      call remember_byte(this, byte)
+      this%unit_first = this%unit_first + 1
+    end do
+
+    if (this%unit_at_eof .and. this%unit_first > this%unit_last) then
+      call finish_input(this, stat)
+    else
+      stat = current_status(this)
+    end if
+  end subroutine next_document
+
+  subroutine begin_unit_input(this, unit, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: unit
+    integer, intent(out) :: stat
+    logical :: first_call, opened
+    character(12) :: access, form, action
+    character(512) :: iom
+    integer :: ios
+
+    first_call = this%input_mode == input_unselected
+    if (.not. select_input_mode(this, unit_input)) then
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+    if (this%state == uninitialized) call fail(this, 'Initialize the parser before supplying input')
+    if (this%state == failed .or. this%state == canceled) then
+      stat = current_status(this)
+      return
+    end if
+
+    if (first_call) then
+      inquire(unit=unit, opened=opened, access=access, form=form, action=action, iostat=ios, iomsg=iom)
+      if (ios /= 0) then
+        call fail_io(this, 'Unit inquiry', ios, iom)
+      else if (.not. opened) then
+        call fail(this, 'Input unit is not open')
+      else if (access /= 'STREAM' .or. form /= 'UNFORMATTED') then
+        call fail(this, 'Input unit must have unformatted stream access')
+      else if (action /= 'READ' .and. action /= 'READWRITE') then
+        call fail(this, 'Input unit is not open for reading')
+      else
+        this%unit = unit
+        allocate(this%unit_buffer, stat=ios)
+        if (ios == 0) then
+          this%unit_buffer = ''
+        else
+          call fail(this, 'Unable to allocate the unit input buffer')
+        end if
+      end if
+    else if (this%unit /= unit) then
+      call fail(this, 'Call init() before changing input units')
+    else if (this%state == completed) then
+      if (.not. this%stop_after_document) then
+        call fail(this, 'Initialize the parser before supplying input')
+      else if (this%root == root_end) then
+        ! The scanner is between tokens and all containers have closed.
+        ! Preserve the source position, buffered input, and callback association.
+        this%root = root_value
+        this%saved_token_start = 0
+        this%state = active
+      end if
+    end if
+
+    stat = current_status(this)
+  end subroutine begin_unit_input
+
+  ! A failed input statement leaves its input item undefined. Read single
+  ! bytes so EOF does not discard a partially filled chunk.
+  logical function unit_input_available(this, limit) result(available)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(in) :: limit
+    character :: byte
+    character(512) :: iom
+    integer :: i, ios
+
+    available = this%unit_first <= this%unit_last
+    if (available .or. this%unit_at_eof) return
+    this%unit_first = 1
+    this%unit_last = 0
+    do i = 1, limit
+      read(this%unit, iostat=ios, iomsg=iom) byte
+      select case (ios)
+      case (0)
+        this%unit_buffer(i:i) = byte
+        this%unit_last = i
+      case (iostat_end)
+        this%unit_at_eof = .true.
+        exit
+      case default
+        call fail_io(this, 'Read', ios, iom)
+        return
+      end select
+    end do
+    available = this%unit_last > 0
+  end function unit_input_available
+
+  subroutine fail_io(this, operation, ios, iom)
+    class(fyajl_parser), intent(inout) :: this
+    character(*), intent(in) :: operation, iom
+    integer, intent(in) :: ios
+    character(32) :: code
+
+    write(code, '(i0)') ios
+    call fail(this, operation // ' failed (IOSTAT=' // trim(code) // '): ' // trim(iom))
+  end subroutine fail_io
+
+  ! Parse one buffer. Retain scanner and grammar state across calls so
+  ! tokens and containers can span buffers.
   ! Return the parser status in STAT. BYTES_CONSUMED gives the number of bytes
-  ! consumed from this buffer. COMPLETE_PARSE signals the end of input.
+  ! consumed from this buffer. FINISH_INPUT signals the end of input.
   !
   ! Parser state   Meaning
   ! uninitialized  Initial state before INIT.
   ! active         Ready to scan input after INIT.
-  ! completed      COMPLETE_PARSE finished successfully.
+  ! completed      Reached end of input or stopped at the document boundary.
   ! failed         The parser recorded an error.
   ! canceled       A callback requested that parsing stop.
 
@@ -241,13 +443,13 @@ contains
     class(fyajl_parser), intent(inout) :: this
     integer(int64), intent(in) :: length
     character, intent(in) :: buffer(length)
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
 
     integer(int64) :: i
     integer :: token, count, k
-    logical :: consumed, stop_after_root, require_root_delimiter
+    logical :: consumed
     character :: byte
-    character(excerpt_radius) :: following
+    character(excerpt_lookahead) :: following
 
     this%used = 0
 
@@ -257,50 +459,56 @@ contains
       stat = current_status(this)
       return
     case (uninitialized, completed)
-      call fail(this, 'Initialize the parser before supplying input.', this%position)
-      call capture_excerpt(this, '', .false.)
+      call fail(this, 'Initialize the parser before supplying input')
       stat = FYAJL_STATUS_ERROR
       return
     end select
 
     ! Guard both byte counters against overflow on extremely large inputs.
     if (length > huge(this%used)) then
-      call fail(this, 'Input buffer exceeds the per-call byte limit.', this%position)
+      call fail(this, 'Input buffer exceeds the per-call byte limit', this%position)
     else if (length > huge(this%position%byte) - this%position%byte) then
-      call fail(this, 'Input exceeds the source position range.', this%position)
+      call fail(this, 'Input exceeds the source position range', this%position)
     end if
-
-    if (length > 0) this%started = .true.  ! disable parser option changes
-
-    ! As in YAJL, multiple documents take precedence over trailing garbage.
-    stop_after_root = this%allow_trailing_garbage .and. .not. this%allow_multiple_documents
-    require_root_delimiter = .not. (this%allow_trailing_garbage .or. this%allow_multiple_documents)
 
     ! Scan the buffer one byte at a time. Advance only when SCAN_BYTE
     ! consumes the byte, so a delimiter that completes a token can be
     ! scanned again. Pass each complete token to ACCEPT_TOKEN to check
-    ! the grammar and dispatch any applicable callback. Stop at the end
-    ! of the buffer, on an error, or when a callback cancels parsing.
-    ! In trailing-garbage mode, stop as soon as the top-level value ends.
+    ! the grammar and dispatch any applicable callback. After the top-level
+    ! value, either stop at the boundary or accept whitespace and enabled
+    ! comments until EOF.
 
     do while (int(this%used, int64) < length .and. this%state == active)
-      if (stop_after_root .and. this%root == root_end .and. this%depth == 0) exit
       i = int(this%used, int64) + 1
       byte = buffer(i)
-      call this%lexer%scan_byte(byte, this%position, token, consumed, require_root_delimiter .or. this%depth > 0)
+      if (this%root == root_end .and. this%depth == 0) then
+        token = no_token
+        call this%lexer%scan_whitespace(byte, this%position, consumed)
+        if (.not. consumed .and. .not. allocated(this%lexer%message)) then
+          call fail(this, expected_input(root_end), this%position, syntax_error)
+          exit
+        end if
+      else
+        call this%lexer%scan_byte(byte, this%position, token, consumed, &
+                                  .not. this%stop_after_document .or. this%depth > 0)
+      end if
       if (consumed) then
         call remember_byte(this, byte)  ! update the circular history and source position
         this%used = this%used + 1
       end if
-      if (this%lexer%message /= '') then
-        call fail(this, this%lexer%message, this%lexer%error_at)
+      if (allocated(this%lexer%message)) then
+        call fail(this, this%lexer%message, this%lexer%error_at, this%lexer%error_kind)
       else if (token /= no_token) then
         call accept_token(this, token)
+        if (this%state == active .and. this%stop_after_document .and. this%root == root_end .and. this%depth == 0) then
+          this%state = completed
+        end if
       end if
     end do
 
-    if (this%state /= active) then  ! prepare diagnostic context after an error or cancellation
-      count = int(min(int(excerpt_radius, int64), length - this%used, huge(this%position%byte) - this%position%byte))
+    if (this%state == failed .or. this%state == canceled) then
+      count = int(min(int(excerpt_lookahead, int64), length - this%used, &
+                      huge(this%position%byte) - this%position%byte))
       i = int(this%used, int64)
       do k = 1, count
         following(k:k) = buffer(i+k)
@@ -314,88 +522,76 @@ contains
 
   integer function bytes_consumed(this)
     class(fyajl_parser), intent(in) :: this
-    bytes_consumed = this%used
+    bytes_consumed = 0
+    if (this%input_mode == buffer_input) bytes_consumed = this%used
   end function
 
+  subroutine complete_parse(this, stat)
+    class(fyajl_parser), intent(inout) :: this
+    integer, intent(out) :: stat
+
+    if (select_input_mode(this, buffer_input)) then
+      call finish_input(this, stat)
+    else
+      stat = FYAJL_STATUS_ERROR
+    end if
+  end subroutine complete_parse
+
   ! Signal end of input to SCAN_EOF and pass any final token to ACCEPT_TOKEN.
-  ! Normally at least one top-level value must be accepted and all containers
-  ! must be closed. Partial-document mode relaxes these checks.
+  ! All containers must be closed. In stop-after-document mode, EOF may
+  ! also occur before a document begins.
   ! For a completed, failed, or canceled parser, return its existing status.
 
-  subroutine complete_parse(this, stat)
+  subroutine finish_input(this, stat)
 
     class(fyajl_parser), intent(inout) :: this
-    type(fyajl_status), intent(out) :: stat
+    integer, intent(out) :: stat
 
     integer :: token
 
     select case (this%state)
     case (active)
-      call this%lexer%scan_eof(this%position, token, this%allow_partial_document)
-      if (this%lexer%message /= '') then
-        call fail(this, this%lexer%message, this%lexer%error_at)
+      call this%lexer%scan_eof(this%position, token)
+      if (allocated(this%lexer%message)) then
+        call fail(this, this%lexer%message, this%lexer%error_at, this%lexer%error_kind)
       else if (token /= no_token) then
         call accept_token(this, token)
       end if
       if (this%state == active) then
-        if (.not. this%allow_partial_document .and. this%depth /= 0) then
-          call fail(this, 'Unexpected end of input. ' // expected_input(this%stack(this%depth)), this%position)
-        else if (.not. this%allow_partial_document .and. this%root == root_value) then
-          call fail(this, 'Unexpected end of input. Expected a JSON value.', this%position)
+        if (this%depth /= 0) then
+          call fail(this, 'End of input. ' // expected_input(this%stack(this%depth)), this%position, syntax_error)
+        else if (this%root == root_value .and. .not. this%stop_after_document) then
+          call fail(this, 'Expected a JSON value before end of input', this%position, syntax_error)
         else
           this%state = completed
         end if
       end if
       if (this%state /= completed) call capture_excerpt(this, '', .false.)
     case (uninitialized)
-      call fail(this, 'Initialize the parser before completing it.', this%position)
-      call capture_excerpt(this, '', .false.)
+      call fail(this, 'Initialize the parser before completing it')
     end select
 
     stat = current_status(this)
 
-  end subroutine complete_parse
+  end subroutine finish_input
 
-  ! Map parser states to public status codes and provide comparisons and
-  ! short descriptions for those codes. Both active and completed map to
-  ! FYAJL_STATUS_OK. FYAJL_GET_ERROR provides the input-specific diagnostic.
+  ! In stop-after-document mode, report whether completion delivered a
+  ! document or reached EOF before one began.
 
-  type(fyajl_status) function current_status(this) result(stat)
+  integer function current_status(this) result(stat)
     class(fyajl_parser), intent(in) :: this
     select case (this%state)
-    case (active, completed)
+    case (active)
       stat = FYAJL_STATUS_OK
+    case (completed)
+      stat = FYAJL_STATUS_OK
+      if (this%stop_after_document) then
+        stat = merge(FYAJL_STATUS_NO_DOCUMENT, FYAJL_STATUS_DONE, this%root == root_value)
+      end if
     case (canceled)
       stat = FYAJL_STATUS_CLIENT_CANCELED
     case default
       stat = FYAJL_STATUS_ERROR
-    end select
-  end function
-
-  pure logical function status_eq(this, other)
-    class(fyajl_status), intent(in) :: this
-    type(fyajl_status), intent(in) :: other
-    status_eq = this%value == other%value
-  end function
-
-  pure logical function status_ne(this, other)
-    class(fyajl_status), intent(in) :: this
-    type(fyajl_status), intent(in) :: other
-    status_ne = .not. status_eq(this, other)
-  end function
-
-  function fyajl_status_to_string(code) result(string)
-    type(fyajl_status), intent(in) :: code
-    character(:), allocatable :: string
-    select case (code%value)
-    case (FYAJL_STATUS_OK%value)
-      string = 'ok'
-    case (FYAJL_STATUS_CLIENT_CANCELED%value)
-      string = 'client canceled parsing'
-    case (FYAJL_STATUS_ERROR%value)
-      string = 'parse error'
-    case default
-      string = 'unknown status'
     end select
   end function
 
@@ -405,7 +601,7 @@ contains
   !
   ! State          Expected input
   ! root_value     Top-level value.
-  ! root_end       End of input, or another value in multiple-document mode.
+  ! root_end       Whitespace, enabled comments, and end of input.
   ! object_first   String key or "}" for an empty object.
   ! object_key     String key after a comma.
   ! object_colon   ":" after a key.
@@ -431,7 +627,6 @@ contains
 
     expected = this%root
     if (this%depth > 0) expected = this%stack(this%depth)
-    if (expected == root_end .and. this%allow_multiple_documents) expected = root_value
     key = .false.
 
     select case (token)
@@ -509,7 +704,7 @@ contains
     integer :: capacity, ios
 
     if (this%depth == depth_limit) then
-      call fail(this, 'JSON nesting depth exceeds the parser limit.', this%lexer%token_start)
+      call fail(this, 'JSON nesting depth exceeds the parser limit', this%lexer%token_start)
       return
     end if
 
@@ -518,7 +713,7 @@ contains
     if (this%depth == capacity) then
       allocate(stack(min(depth_limit, max(16, 2*capacity))), stat=ios)
       if (ios /= 0) then
-        call fail(this, 'Unable to allocate JSON nesting storage.', this%lexer%token_start)
+        call fail(this, 'Unable to allocate JSON nesting storage', this%lexer%token_start)
         return
       end if
       if (this%depth > 0) stack(:this%depth) = this%stack(:this%depth)
@@ -541,53 +736,58 @@ contains
     integer, intent(in) :: token
     logical, intent(in) :: key
 
-    integer :: code, ios
-    integer(FYAJL_INTEGER_KIND) :: integer_value
-    real(FYAJL_REAL_KIND) :: real_value
+    integer :: ios, i, byte_code
+    character(:), allocatable :: message
+    integer(int64) :: integer_value
+    real(real64) :: real_value
 
     select case (token)
     case (map_open)
-      code = this%callbacks%start_map()
+      call this%callbacks%start_object(message)
     case (map_close)
-      code = this%callbacks%end_map()
+      call this%callbacks%end_object(message)
     case (array_open)
-      code = this%callbacks%start_array()
+      call this%callbacks%start_array(message)
     case (array_close)
-      code = this%callbacks%end_array()
+      call this%callbacks%end_array(message)
     case (null_token)
-      code = this%callbacks%null_value()
+      call this%callbacks%null_value(message)
     case (true_token, false_token)
-      code = this%callbacks%logical_value(token == true_token)
+      call this%callbacks%logical_value(token == true_token, message)
     case (string_token)
       if (key) then
-        code = this%callbacks%map_key(this%lexer%text(:this%lexer%length))
+        call this%callbacks%member_name(this%lexer%text(:this%lexer%length), message)
       else
-        code = this%callbacks%string_value(this%lexer%text(:this%lexer%length))
+        call this%callbacks%string_value(this%lexer%text(:this%lexer%length), message)
       end if
     case (number_token)
       if (this%lexer%number_state == number_zero .or. this%lexer%number_state == number_whole) then
         read(this%lexer%text(:this%lexer%length), *, iostat=ios) integer_value
         if (ios /= 0) then
-          call fail(this, 'JSON integer is outside the signed 64-bit range.', this%lexer%token_start)
+          call fail(this, 'Integer outside signed 64-bit range', this%lexer%token_start)
           return
         end if
-        code = this%callbacks%integer_value(integer_value)
+        call this%callbacks%integer_value(integer_value, message)
       else
         call convert_real(this%lexer%text(:this%lexer%length), real_value, ios)
         if (ios /= 0) then
-          call fail(this, 'JSON real is outside the supported range or cannot be converted.', this%lexer%token_start)
+          call fail(this, 'Real out of range or conversion failed', this%lexer%token_start)
           return
         end if
-        code = this%callbacks%double_value(real_value)
+        call this%callbacks%real_value(real_value, message)
       end if
     case default
       return
     end select
 
-    if (code == FYAJL_TERMINATE_PARSING) then
-      this%state = canceled
-      this%message = 'Client canceled parsing.'
-      this%error_at = this%lexer%token_start
+    if (allocated(message)) then
+      ! Replace control characters to keep the explanation on the caret line.
+      do i = 1, len(message)
+        byte_code = iachar(message(i:i))
+        if (byte_code < 32 .or. byte_code == 127) message(i:i) = ' '
+      end do
+      if (message == '') message = 'Client canceled parsing'
+      call fail(this, message, this%lexer%token_start, validation_error)
     end if
 
   end subroutine dispatch
@@ -605,7 +805,7 @@ contains
         ieee_support_halting, ieee_set_halting_mode, ieee_overflow, ieee_underflow, ieee_inexact
 
     character(*), intent(in) :: text
-    real(FYAJL_REAL_KIND), intent(out) :: value
+    real(real64), intent(out) :: value
     integer, intent(out) :: ios
 
     type(ieee_status_type) :: saved
@@ -624,13 +824,13 @@ contains
 
   ! UNEXPECTED_TOKEN uses EXPECTED_INPUT to describe what the grammar
   ! expected and reports the error at the start of the offending token.
-  ! FAIL records the failed state, message, and source position.
-  ! CAPTURE_EXCERPT later uses that position to prepare the caret display.
+  ! FAIL stops the parser and records the diagnostic.
+  ! CAPTURE_EXCERPT attaches source context when the parser has it.
 
   subroutine unexpected_token(this, expected)
     class(fyajl_parser), intent(inout) :: this
     integer, intent(in) :: expected
-    call fail(this, expected_input(expected), this%lexer%token_start)
+    call fail(this, expected_input(expected), this%lexer%token_start, syntax_error)
   end subroutine
 
   function expected_input(expected) result(message)
@@ -638,32 +838,87 @@ contains
     character(64) :: message
     select case (expected)
     case (root_end)
-      message = 'Unexpected input after the top-level JSON value.'
+      message = 'Unexpected input after the top-level JSON value'
     case (object_first)
-      message = 'Expected an object key or "}".'
+      message = 'Expected an object key or "}"'
     case (object_key)
-      message = 'Expected an object key after ",".'
+      message = 'Expected an object key after ","'
     case (object_colon)
-      message = 'Expected ":" after the object key.'
+      message = 'Expected ":" after the object key'
     case (object_next)
-      message = 'Expected "," or "}" after the object value.'
+      message = 'Expected "," or "}" after the object value'
     case (array_first)
-      message = 'Expected an array value or "]".'
+      message = 'Expected an array value or "]"'
     case (array_next)
-      message = 'Expected "," or "]" after the array value.'
+      message = 'Expected "," or "]" after the array value'
     case default
-      message = 'Expected a JSON value.'
+      message = 'Expected a JSON value'
     end select
   end function expected_input
 
-  subroutine fail(this, message, position)
+  subroutine fail(this, message, position, kind)
     class(fyajl_parser), intent(inout) :: this
     character(*), intent(in) :: message
-    type(source_position), intent(in) :: position
+    type(source_position), intent(in), optional :: position
+    integer, intent(in), optional :: kind
+
+    call this%diagnostic%set(message, position, kind)
     this%state = failed
-    this%message = message
-    this%error_at = position
-  end subroutine
+    if (this%diagnostic%kind == validation_error) this%state = canceled
+  end subroutine fail
+
+  subroutine set_diagnostic(this, message, position, kind)
+    class(parser_diagnostic), intent(out) :: this
+    character(*), intent(in) :: message
+    type(source_position), intent(in), optional :: position
+    integer, intent(in), optional :: kind
+
+    this%message = trim(message)
+    if (present(kind)) this%kind = kind
+    this%has_position = present(position)
+    if (present(position)) this%position = position
+  end subroutine set_diagnostic
+
+  ! Return an empty string when there is no diagnostic. By default, include
+  ! the category and any source context. Set VERBOSE to .false. to return
+  ! only the explanation.
+  function get_error(this, verbose) result(string)
+    class(fyajl_parser), intent(in) :: this
+    logical, intent(in), optional :: verbose
+    character(:), allocatable :: string
+
+    string = this%diagnostic%format(verbose)
+  end function get_error
+
+  function format_diagnostic(this, verbose) result(string)
+    class(parser_diagnostic), intent(in) :: this
+    logical, intent(in), optional :: verbose
+    character(:), allocatable :: string, category
+    character(96) :: location
+
+    string = ''
+    if (.not. allocated(this%message)) return
+    string = this%message
+    if (present(verbose)) then
+      if (.not. verbose) return
+    end if
+    select case (this%kind)
+    case (syntax_error)
+      category = 'JSON syntax error'
+    case (validation_error)
+      category = 'Validation error'
+    case default
+      category = 'Parser error'
+    end select
+    if (this%has_position) then
+      write(location, '(" (line ",i0,", byte column ",i0,", byte ",i0,")")') &
+          this%position%line, this%position%column, this%position%byte
+      string = category // trim(location) // lf // this%excerpt%text(:this%excerpt%length) // lf // &
+          repeat(' ', this%excerpt%caret_offset) // '^ ' // string
+    else
+      string = category // ': ' // string
+    end if
+  end function format_diagnostic
 
   ! The circular history retains the last HISTORY_SIZE consumed bytes across
   ! input buffers so error excerpts can include preceding context.
@@ -700,6 +955,15 @@ contains
     end select
     this%previous_cr = byte == cr
 
+    ! Save a long token's opening while the full excerpt is still in history.
+    if (this%position%byte - this%lexer%token_start%byte == excerpt_lookahead) then
+      select case (this%lexer%state)
+      case (in_string, in_escape, in_number, in_unicode, expect_low_backslash, expect_low_u)
+        this%saved_token_excerpt = make_excerpt(this, this%lexer%token_start, '', .false.)
+        this%saved_token_start = this%lexer%token_start%byte
+      end select
+    end if
+
   end subroutine remember_byte
 
   ! Retrieve a byte by its absolute input position. Positions before the
@@ -720,103 +984,239 @@ contains
     end if
   end function
 
-  ! Build a bounded excerpt around the recorded error position. For errors
-  ! reported at a token's start, the caret marks its first byte as long as
-  ! that byte is still in the history. If the recorded position predates
-  ! the retained history, move it to the current input position.
-  !
-  ! Read context from the circular history and the unconsumed input in
-  ! FOLLOWING. Stop at line breaks and mark omitted context with ellipses.
-  ! Compute the caret offset in the rendered excerpt, accounting for
-  ! escaped control bytes.
-
+  ! Reuse a long token's saved excerpt for errors at its opening byte.
+  ! Otherwise, build the excerpt from the history and available input.
   subroutine capture_excerpt(this, following, more)
-
     class(fyajl_parser), intent(inout) :: this
     character(*), intent(in) :: following
     logical, intent(in) :: more
 
-    integer(int64) :: oldest, available_end, left, right, i
-    integer :: n
-    logical :: truncate_right
-    character :: byte
-    character(4) :: rendered
+    if (this%diagnostic%position%byte == this%saved_token_start) then
+      this%diagnostic%excerpt = this%saved_token_excerpt
+    else
+      this%diagnostic%excerpt = make_excerpt(this, this%diagnostic%position, following, more)
+    end if
+  end subroutine capture_excerpt
 
-    oldest = max(1_int64, this%position%byte - history_size)
+  ! Build a bounded excerpt around AT. Fit the left context by display
+  ! width and the right context by source bytes. Both ends keep complete
+  ! UTF-8 characters and their common combining accents together.
+
+  function make_excerpt(this, at, following, more) result(excerpt)
+
+    class(fyajl_parser), intent(in) :: this
+    type(source_position), intent(in) :: at
+    character(*), intent(in) :: following
+    logical, intent(in) :: more
+
+    type(source_excerpt) :: excerpt
+    type(excerpt_character) :: characters(history_size + excerpt_right_bytes), item
+    integer(int64) :: line_start, offset, available_end
+    integer :: first, last, left_width, base_character, i, n, code
+    logical :: truncate_left, truncate_right
+
+    line_start = at%byte - at%column + 1
+    offset = max(line_start, this%position%byte - history_size)
     available_end = this%position%byte + len(following)
-    if (this%error_at%byte < oldest) this%error_at = this%position
 
-    left = this%error_at%byte
-    do while (left > oldest .and. this%error_at%byte - left < excerpt_radius)
-      if (is_newline(source_byte(this, left - 1, following))) exit
-      left = left - 1
-    end do
-
-    right = this%error_at%byte
-    do while (right < available_end .and. right - this%error_at%byte < excerpt_radius)
-      if (is_newline(source_byte(this, right, following))) exit
-      right = right + 1
-    end do
-
-    truncate_right = more
-    if (right < available_end) truncate_right = .not. is_newline(source_byte(this, right, following))
-
-    this%excerpt_length = 0
-    if (this%error_at%byte - left < this%error_at%column - 1) then
-      this%excerpt(:3) = '...'
-      this%excerpt_length = 3
+    ! The history can start partway through a UTF-8 character.
+    truncate_left = offset > line_start
+    if (truncate_left) then
+      do while (offset < at%byte)
+        code = iachar(source_byte(this, offset, following))
+        if (code < 128 .or. code > 191) exit
+        offset = offset + 1
+      end do
     end if
 
-    this%caret_offset = this%excerpt_length
-    do i = left, right - 1
-      byte = source_byte(this, i, following)
-      n = 1
-      if (byte == tab) then
-        rendered = backslash // 't'
-        n = 2
-      else if (iachar(byte) < 32 .or. iachar(byte) == 127) then
-        write(rendered, '(2a,z2.2)') backslash, 'x', iachar(byte)
-        n = 4
-      else
-        rendered = byte
+    last = 0
+    left_width = 0
+    do while (offset < at%byte)
+      item = excerpt_character_at(this, offset, at%byte, following)
+      last = last + 1
+      characters(last) = item
+      left_width = left_width + item%width
+      offset = offset + item%byte_count
+    end do
+
+    first = 1
+    do while (left_width > excerpt_left_width)
+      left_width = left_width - characters(first)%width
+      first = first + 1
+    end do
+    if (truncate_left .or. first > 1) then
+      do while (first <= last)
+        if (characters(first)%width /= 0) exit
+        first = first + 1
+      end do
+      excerpt%text(:3) = '...'
+      excerpt%length = 3
+    end if
+    excerpt%caret_offset = excerpt%length + left_width
+
+    truncate_right = more
+    base_character = last + 1
+    do while (offset < available_end)
+      if (is_newline(source_byte(this, offset, following))) then
+        truncate_right = .false.
+        exit
       end if
-      this%excerpt(this%excerpt_length+1:this%excerpt_length+n) = rendered(:n)
-      this%excerpt_length = this%excerpt_length + n
-      if (i < this%error_at%byte) this%caret_offset = this%caret_offset + n
+      item = excerpt_character_at(this, offset, available_end, following)
+      if (offset - at%byte + item%byte_count > excerpt_right_bytes) then
+        if (item%width == 0) last = base_character - 1
+        truncate_right = .true.
+        exit
+      end if
+      if (item%width /= 0) base_character = last + 1
+      last = last + 1
+      characters(last) = item
+      offset = offset + item%byte_count
+    end do
+
+    do i = first, last
+      n = characters(i)%length
+      excerpt%text(excerpt%length+1:excerpt%length+n) = characters(i)%text(:n)
+      excerpt%length = excerpt%length + n
     end do
 
     if (truncate_right) then
-      this%excerpt(this%excerpt_length+1:this%excerpt_length+3) = '...'
-      this%excerpt_length = this%excerpt_length + 3
+      excerpt%text(excerpt%length+1:excerpt%length+3) = '...'
+      excerpt%length = excerpt%length + 3
     end if
 
-  end subroutine capture_excerpt
+  end function make_excerpt
 
-  ! Return the recorded error or cancellation message, or an empty string
-  ! if there is no message. By default, include the input location, saved
-  ! excerpt, and caret. Set VERBOSE to .false. to return only the message.
-
-  function fyajl_get_error(this, verbose, buffer) result(string)
-
+  ! A printable character uses one column, except that the Combining
+  ! Diacritical Marks block (U+0300 through U+036F) adds no width.
+  ! Escape control bytes and malformed UTF-8 so the excerpt stays readable.
+  function excerpt_character_at(this, offset, limit, following) result(item)
     class(fyajl_parser), intent(in) :: this
-    logical, intent(in), optional :: verbose
-    ! The parser retains source context. This argument is accepted for old callers.
-    character, intent(in), optional :: buffer(:)
+    integer(int64), intent(in) :: offset, limit
+    character(*), intent(in) :: following
+    type(excerpt_character) :: item
+    integer :: code, length, codepoint
 
-    character(:), allocatable :: string
-    character(96) :: location
+    item = excerpt_character(source_byte(this, offset, following), 1, 1, 1)
+    code = iachar(item%text(1:1))
+    select case (code)
+    case (32:126)
+      return
+    case (9)
+      item = excerpt_character(backslash // 't', 1, 2, 2)
+      return
+    case (194:244)
+      call read_excerpt_utf8(this, offset, limit, following, code, item%text, length, codepoint)
+      if (length > 0) then
+        item%byte_count = length
+        item%length = length
+        if (codepoint >= int(z'0300') .and. codepoint <= int(z'036F')) item%width = 0
+        return
+      end if
+    end select
 
-    string = trim(this%message)
-    if (string == '') return
-    if (present(verbose)) then
-      if (.not. verbose) return
-    end if
-    write(location, '(" (line ",i0,", byte column ",i0,", byte ",i0,")")') &
-        this%error_at%line, this%error_at%column, this%error_at%byte
-    string = string // trim(location) // lf // this%excerpt(:this%excerpt_length) // lf // &
-        repeat(' ', this%caret_offset) // '^'
+    write(item%text, '(2a,z2.2)') backslash, 'x', code
+    item%length = 4
+    item%width = 4
+  end function excerpt_character_at
 
-  end function fyajl_get_error
+  ! Decode a character whose leading byte is in 194:244. A zero length
+  ! leaves the caller at the first byte of an invalid or incomplete sequence.
+  pure subroutine read_excerpt_utf8(this, offset, limit, following, lead, bytes, length, codepoint)
+    class(fyajl_parser), intent(in) :: this
+    integer(int64), intent(in) :: offset, limit
+    character(*), intent(in) :: following
+    integer, intent(in) :: lead
+    character(4), intent(inout) :: bytes
+    integer, intent(out) :: length, codepoint
+    integer :: required, minimum, i, code
+
+    length = 0
+    select case (lead)
+    case (:223)
+      required = 2
+      minimum = 128
+      codepoint = lead - 192
+    case (224:239)
+      required = 3
+      minimum = 2048
+      codepoint = lead - 224
+    case default
+      required = 4
+      minimum = 65536
+      codepoint = lead - 240
+    end select
+    if (required > limit - offset) return
+
+    do i = 2, required
+      bytes(i:i) = source_byte(this, offset + (i - 1), following)
+      code = iachar(bytes(i:i))
+      if (code < 128 .or. code > 191) return
+      codepoint = 64 * codepoint + code - 128
+    end do
+    if (codepoint < minimum .or. codepoint > int(z'10FFFF')) return
+    if (codepoint >= high_surrogate_first .and. codepoint <= low_surrogate_last) return
+    length = required
+  end subroutine read_excerpt_utf8
+
+  ! Scan whitespace and enabled comments without starting a token. Leave
+  ! the first byte of other input unconsumed.
+
+  subroutine scan_whitespace(this, byte, position, consumed)
+
+    class(scanner), intent(inout) :: this
+    character, intent(in) :: byte
+    type(source_position), intent(in) :: position
+    logical, intent(out) :: consumed
+
+    consumed = .true.
+    select case (this%state)
+    case (between_tokens)
+      select case (byte)
+      case (' ', tab, lf, cr)
+        if (is_newline(byte)) this%newline_pending = .true.
+      case ('/')
+        consumed = this%allow_comments
+        if (consumed) this%state = after_slash
+      case ('!')
+        consumed = this%allow_bang_comments
+        if (consumed) this%state = line_comment
+      case default
+        consumed = .false.
+      end select
+
+    case (after_slash)
+      select case (byte)
+      case ('/')
+        this%state = line_comment
+      case ('*')
+        this%state = block_comment
+      case default
+        this%message = 'Expected "/" or "*" after "/"'
+        this%error_at = position
+        consumed = .false.
+      end select
+
+    case (line_comment)
+      if (is_newline(byte)) then
+        this%newline_pending = .true.
+        this%state = between_tokens
+      end if
+
+    case (block_comment, block_star)
+      if (is_newline(byte)) this%newline_pending = .true.
+      if (this%state == block_star .and. byte == '/') then
+        this%state = between_tokens
+      else if (byte == '*') then
+        this%state = block_star
+      else
+        this%state = block_comment
+      end if
+
+    case default
+      consumed = .false.
+    end select
+
+  end subroutine scan_whitespace
 
   ! Scan one input byte at POSITION. The scanner state lets a token or
   ! comment span input buffers. Return NO_TOKEN when this byte does not
@@ -842,7 +1242,7 @@ contains
   ! emit a token with CONSUMED false so the parser can scan the delimiter
   ! again. If REQUIRE_DELIMITER is false, emit a matched literal immediately
   ! and let a complete number end at any byte that cannot extend it. This
-  ! applies at the root in multiple-document and trailing-garbage modes.
+  ! applies at the root in stop-after-document mode.
   ! SCAN_EOF handles a pending token at end of input. On error,
   ! MESSAGE and ERROR_AT describe the failure and CONSUMED is false.
 
@@ -859,49 +1259,11 @@ contains
     consumed = .true.
 
     select case (this%state)
-    case (between_tokens)
-      select case (byte)
-      case (' ', tab, lf, cr)
-        if (is_newline(byte)) this%newline_pending = .true.
-        return
-      case ('/')
-        if (this%allow_comments) then
-          this%state = after_slash
-          return
-        end if
-      case ('!')
-        if (this%allow_bang_comments) then
-          this%state = line_comment
-          return
-        end if
-      end select
-      call this%start_token(byte, position, token)
-
-    case (after_slash)
-      select case (byte)
-      case ('/')
-        this%state = line_comment
-      case ('*')
-        this%state = block_comment
-      case default
-        this%message = 'Expected "/" or "*" after "/" to start a comment.'
-        this%error_at = position
-      end select
-
-    case (line_comment)
-      if (is_newline(byte)) then
-        this%newline_pending = .true.
-        this%state = between_tokens
-      end if
-
-    case (block_comment, block_star)
-      if (is_newline(byte)) this%newline_pending = .true.
-      if (this%state == block_star .and. byte == '/') then
-        this%state = between_tokens
-      else if (byte == '*') then
-        this%state = block_star
-      else
-        this%state = block_comment
+    case (between_tokens, after_slash, line_comment, block_comment, block_star)
+      call this%scan_whitespace(byte, position, consumed)
+      if (.not. consumed .and. .not. allocated(this%message)) then
+        call this%start_token(byte, position, token)
+        consumed = .true.
       end if
 
     case (in_string, in_escape)
@@ -928,7 +1290,7 @@ contains
           token = this%literal_token
           this%state = between_tokens
         else
-          this%message = 'Expected a delimiter after the JSON literal.'
+          this%message = 'Expected a delimiter after the JSON literal'
           this%error_at = position
         end if
       else if (byte == this%literal(this%literal_matched+1:this%literal_matched+1)) then
@@ -938,12 +1300,12 @@ contains
           this%state = between_tokens
         end if
       else
-        this%message = 'Invalid JSON literal. Expected "' // trim(this%literal) // '".'
+        this%message = 'Invalid JSON literal. Expected "' // trim(this%literal) // '"'
         this%error_at = this%token_start
       end if
     end select
 
-    if (this%message /= '') consumed = .false.
+    if (allocated(this%message)) consumed = .false.
 
   end subroutine scan_byte
 
@@ -1001,7 +1363,7 @@ contains
       this%length = 0
       call this%scan_number(byte, position)
     case default
-      this%message = 'Unexpected byte in JSON input.'
+      this%message = 'Unexpected byte in JSON input'
       this%error_at = position
     end select
 
@@ -1036,7 +1398,7 @@ contains
         this%state = in_escape
       case default
         if (iachar(byte) < 32) then
-          this%message = 'Unescaped control byte in JSON string.'
+          this%message = 'Unescaped control byte in JSON string'
           this%error_at = position
         else
           call this%append_byte(byte, position)
@@ -1062,10 +1424,10 @@ contains
         this%state = in_unicode
         return
       case default
-        this%message = 'Invalid escape in JSON string.'
+        this%message = 'Invalid escape in JSON string'
       end select
 
-      if (this%message == '') then
+      if (.not. allocated(this%message)) then
         call this%append_byte(decoded, position)
         this%state = in_string
       else
@@ -1092,7 +1454,7 @@ contains
       if (byte == backslash) then
         this%state = expect_low_u
       else
-        this%message = 'Expected a low surrogate after a high surrogate.'
+        this%message = 'Expected a low surrogate after a high surrogate'
         this%error_at = position
       end if
       return
@@ -1102,7 +1464,7 @@ contains
         this%unicode_digits = 0
         this%state = in_unicode
       else
-        this%message = 'Expected a low surrogate after a high surrogate.'
+        this%message = 'Expected a low surrogate after a high surrogate'
         this%error_at = position
       end if
       return
@@ -1116,7 +1478,7 @@ contains
     case ('a':'f')
       digit = iachar(byte) - iachar('a') + 10
     case default
-      this%message = 'Expected a hexadecimal digit in a Unicode escape.'
+      this%message = 'Expected a hexadecimal digit in a Unicode escape'
       this%error_at = position
       return
     end select
@@ -1127,7 +1489,7 @@ contains
     codepoint = this%unicode_unit
     if (this%high_surrogate /= 0) then
       if (codepoint < low_surrogate_first .or. codepoint > low_surrogate_last) then
-        this%message = 'Expected a low surrogate after a high surrogate.'
+        this%message = 'Expected a low surrogate after a high surrogate'
         this%error_at = position
         return
       end if
@@ -1138,7 +1500,7 @@ contains
       this%state = expect_low_backslash
       return
     else if (codepoint >= low_surrogate_first .and. codepoint <= low_surrogate_last) then
-      this%message = 'Unexpected low surrogate in a Unicode escape.'
+      this%message = 'Unexpected low surrogate in a Unicode escape'
       this%error_at = position
       return
     end if
@@ -1162,7 +1524,7 @@ contains
     code = iachar(byte)
     if (this%utf8_remaining > 0) then
       if (code < this%utf8_min .or. code > this%utf8_max) then
-        this%message = 'Invalid UTF-8 continuation byte in JSON string.'
+        this%message = 'Invalid UTF-8 continuation byte in JSON string'
         this%error_at = position
         return
       end if
@@ -1182,7 +1544,7 @@ contains
         if (code == 240) this%utf8_min = 144
         if (code == 244) this%utf8_max = 143
       case default
-        this%message = 'Invalid UTF-8 leading byte in JSON string.'
+        this%message = 'Invalid UTF-8 leading byte in JSON string'
         this%error_at = position
         return
       end select
@@ -1224,7 +1586,7 @@ contains
     bytes(1:1) = char(lead + remaining)
     do i = 1, length
       call this%append_byte(bytes(i:i), position)
-      if (this%message /= '') return
+      if (allocated(this%message)) return
     end do
 
   end subroutine append_utf8
@@ -1288,7 +1650,7 @@ contains
     else if (present(token)) then
       call this%finish_number(position, token)
     else
-      this%message = 'Invalid JSON number.'
+      this%message = 'Invalid JSON number'
       this%error_at = position
     end if
 
@@ -1307,7 +1669,7 @@ contains
       token = number_token
       this%state = between_tokens
     case default
-      this%message = 'Incomplete JSON number. Expected a digit.'
+      this%message = 'Incomplete JSON number. Expected a digit'
       this%error_at = position
     end select
 
@@ -1315,15 +1677,13 @@ contains
 
   ! Finish scanning when COMPLETE_PARSE signals end of input. Emit a pending
   ! number or literal if it is complete, and let EOF terminate a line comment.
-  ! In partial-document mode, also allow EOF in a string or block comment.
-  ! Report unfinished escapes, UTF-8 sequences, and other tokens at EOF.
+  ! Report unfinished strings, block comments, and other tokens at EOF.
 
-  subroutine scan_eof(this, position, token, allow_partial_document)
+  subroutine scan_eof(this, position, token)
 
     class(scanner), intent(inout) :: this
     type(source_position), intent(in) :: position
     integer, intent(out) :: token
-    logical, intent(in) :: allow_partial_document
 
     token = no_token
     this%error_at = position
@@ -1331,33 +1691,31 @@ contains
     case (between_tokens, line_comment)
       this%state = between_tokens
     case (after_slash)
-      this%message = 'Unexpected end of input. Expected "/" or "*" to start a comment.'
+      this%message = 'Expected "/" or "*" before end of input'
     case (block_comment, block_star)
-      if (.not. allow_partial_document) then
-        this%message = 'Unexpected end of input. Expected "*/" to close the block comment.'
-      end if
+      this%message = 'Missing "*/" at end of input'
     case (in_string)
       if (this%utf8_remaining > 0) then
-        this%message = 'Unexpected end of input inside a UTF-8 sequence.'
-      else if (.not. allow_partial_document) then
-        this%message = 'Unexpected end of input. Expected a closing quote.'
+        this%message = 'Truncated UTF-8 sequence'
+      else
+        this%message = 'Missing closing quote'
       end if
     case (in_escape)
-      this%message = 'Unexpected end of input inside a string escape.'
+      this%message = 'Incomplete string escape'
     case (in_unicode)
-      this%message = 'Unexpected end of input inside a Unicode escape.'
+      this%message = 'Incomplete Unicode escape'
     case (expect_low_backslash, expect_low_u)
-      this%message = 'Unexpected end of input. Expected a low surrogate.'
+      this%message = 'Missing low surrogate'
     case (in_literal)
       if (this%literal_matched == this%literal_length) then
         token = this%literal_token
         this%state = between_tokens
       else
-        this%message = 'Unexpected end of input. Expected JSON literal "' // trim(this%literal) // '".'
+        this%message = 'Incomplete literal. Expected "' // trim(this%literal) // '"'
       end if
     case (in_number)
       call this%finish_number(position, token)
-      if (token == no_token) this%message = 'Unexpected end of input in a JSON number. Expected a digit.'
+      if (token == no_token) this%message = 'Expected a digit before end of input'
     end select
 
   end subroutine scan_eof
@@ -1398,7 +1756,7 @@ contains
     else if (this%length == len(this%text)) then
       call this%grow_text(position)
     end if
-    if (this%message /= '') return
+    if (allocated(this%message)) return
     this%length = this%length + 1
     this%text(this%length:this%length) = byte
   end subroutine
@@ -1413,16 +1771,18 @@ contains
     integer :: capacity, ios
 
     if (this%length == token_limit) then
-      this%message = 'JSON token exceeds the token size limit.'
+      this%message = 'JSON token exceeds the token size limit'
       this%error_at = position
+      this%error_kind = parser_error
       return
     end if
 
     capacity = max(128, 2*this%length)
     allocate(character(min(token_limit, capacity)) :: text, stat=ios)
     if (ios /= 0) then
-      this%message = 'Unable to allocate JSON token storage.'
+      this%message = 'Unable to allocate JSON token storage'
       this%error_at = position
+      this%error_kind = parser_error
       return
     end if
     if (this%length > 0) text(:this%length) = this%text(:this%length)
@@ -1430,4 +1790,4 @@ contains
 
   end subroutine grow_text
 
-end module yajl_fort
+end module fyajl_parser_type

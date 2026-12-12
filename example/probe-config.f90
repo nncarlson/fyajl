@@ -9,8 +9,8 @@
 
 module probe_config_reader
 
+  use, intrinsic :: iso_fortran_env, only: int64, real64
   use config_example, only: example_callbacks
-  use yajl_fort, only: FYAJL_INTEGER_KIND, FYAJL_REAL_KIND, FYAJL_CONTINUE_PARSING
   implicit none
   private
 
@@ -18,7 +18,7 @@ module probe_config_reader
 
   type :: probe_config
     character(:), allocatable :: name
-    real(FYAJL_REAL_KIND) :: x = 0
+    real(real64) :: x = 0
   end type
 
   type, extends(example_callbacks), public :: probe_config_callbacks
@@ -30,59 +30,60 @@ module probe_config_reader
     ! The probe configuration grammar uses the following parsing events.
     procedure :: start_array
     procedure :: end_array
-    procedure :: start_map
-    procedure :: end_map
-    procedure :: map_key
+    procedure :: start_object
+    procedure :: end_object
+    procedure :: member_name
     procedure :: string_value
     procedure :: integer_value
-    procedure :: double_value
+    procedure :: real_value
   end type
 
 contains
 
-  integer function start_array(this) result(code)
-    class(probe_config_callbacks) :: this
+  subroutine start_array(this, message)
+    class(probe_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (allocated(this%probes)) then
-      code = this%reject('unexpected nested array in the probe list')
+      message = 'unexpected nested array in the probe list'
       return
     end if
     allocate(this%probes(0))
-    code = FYAJL_CONTINUE_PARSING
-  end function start_array
+  end subroutine start_array
 
-  integer function end_array(this) result(code)
-    class(probe_config_callbacks) :: this
-    code = FYAJL_CONTINUE_PARSING
-  end function end_array
+  subroutine end_array(this, message)
+    class(probe_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
+  end subroutine end_array
 
-  integer function start_map(this) result(code)
-    class(probe_config_callbacks) :: this
+  subroutine start_object(this, message)
+    class(probe_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (.not. allocated(this%probes) .or. this%in_probe) then
-      code = this%reject('each probe must be an object in the top-level array')
+      message = 'each probe must be an object in the top-level array'
       return
     end if
     this%in_probe = .true.
     this%have_x = .false.
     this%key = 0
     if (allocated(this%current%name)) deallocate(this%current%name)
-    code = FYAJL_CONTINUE_PARSING
-  end function start_map
+  end subroutine start_object
 
-  integer function end_map(this) result(code)
-    class(probe_config_callbacks) :: this
+  subroutine end_object(this, message)
+    class(probe_config_callbacks), intent(inout) :: this
+    character(:), allocatable, intent(out) :: message
     if (.not. allocated(this%current%name) .or. .not. this%have_x) then
-      code = this%reject('a probe requires both name and x')
+      message = 'a probe requires both name and x'
       return
     end if
     ! Append only after this probe has been validated.
     this%probes = [this%probes, this%current]
     this%in_probe = .false.
-    code = FYAJL_CONTINUE_PARSING
-  end function end_map
+  end subroutine end_object
 
-  integer function map_key(this, value) result(code)
-    class(probe_config_callbacks) :: this
+  subroutine member_name(this, value, message)
+    class(probe_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     this%key = 0
     select case (value)
     case ('name')
@@ -91,55 +92,55 @@ contains
       this%key = x_key
     end select
     if (this%key == 0) then
-      code = this%reject('unknown probe field "' // value // '"')
+      message = 'unknown probe field'
       return
     end if
     if ((this%key == name_key .and. allocated(this%current%name)) .or. (this%key == x_key .and. this%have_x)) then
-      code = this%reject('duplicate probe field "' // value // '"')
+      message = 'duplicate probe field'
       return
     end if
-    code = FYAJL_CONTINUE_PARSING
-  end function map_key
+  end subroutine member_name
 
-  integer function string_value(this, value) result(code)
-    class(probe_config_callbacks) :: this
+  subroutine string_value(this, value, message)
+    class(probe_config_callbacks), intent(inout) :: this
     character(*), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     integer :: i
     if (.not. this%in_probe .or. this%key /= name_key) then
-      code = this%reject('a string is only valid for a probe name')
+      message = 'a string is only valid for a probe name'
       return
     end if
     if (len_trim(value) == 0) then
-      code = this%reject('probe name must contain a nonblank character')
+      message = 'probe name must contain a nonblank character'
       return
     end if
     do i = 1, size(this%probes)
       if (this%probes(i)%name == value) then
-        code = this%reject('duplicate probe name "' // value // '"')
+        message = 'duplicate probe name'
         return
       end if
     end do
     this%current%name = value
-    code = FYAJL_CONTINUE_PARSING
-  end function string_value
+  end subroutine string_value
 
-  integer function integer_value(this, value) result(code)
-    class(probe_config_callbacks) :: this
-    integer(FYAJL_INTEGER_KIND), intent(in) :: value
-    code = this%double_value(real(value, FYAJL_REAL_KIND))
-  end function integer_value
+  subroutine integer_value(this, value, message)
+    class(probe_config_callbacks), intent(inout) :: this
+    integer(int64), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
+    call this%real_value(real(value, real64), message)
+  end subroutine integer_value
 
-  integer function double_value(this, value) result(code)
-    class(probe_config_callbacks) :: this
-    real(FYAJL_REAL_KIND), intent(in) :: value
+  subroutine real_value(this, value, message)
+    class(probe_config_callbacks), intent(inout) :: this
+    real(real64), intent(in) :: value
+    character(:), allocatable, intent(out) :: message
     if (.not. this%in_probe .or. this%key /= x_key) then
-      code = this%reject('a number is only valid for a probe position x')
+      message = 'a number is only valid for a probe position x'
       return
     end if
     this%current%x = value
     this%have_x = .true.
-    code = FYAJL_CONTINUE_PARSING
-  end function double_value
+  end subroutine real_value
 
 end module probe_config_reader
 
