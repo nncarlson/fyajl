@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cmake:
+    name: CMake (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: GCC 15, Debug, shared
+            compiler: gcc
+            version: '15'
+            build_type: Debug
+            shared: 'ON'
+          - label: GCC 16, Release, static
+            compiler: gcc
+            version: '16'
+            build_type: Release
+            shared: 'OFF'
+          - label: Flang 22, Debug, shared
+            compiler: flang
+            version: '22'
+            build_type: Debug
+            shared: 'ON'
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: fortran-lang/setup-fortran@58ce1d6468104b254e86ec3bbf9c7107f39b73a5 # v1.11.3
+        with:
+          compiler: ${{ matrix.compiler }}
+          version: ${{ matrix.version }}
+
+      - name: Configure and build
+        id: build
+        env:
+          BUILD_TYPE: ${{ matrix.build_type }}
+          BUILD_SHARED: ${{ matrix.shared }}
+        run: |
+          "$FC" --version
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+            -DBUILD_SHARED_LIBS="$BUILD_SHARED" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fyajl-install"
+          cmake --build build --parallel
+
+      - name: Run parser tests
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+      - name: Build and run installed-package consumer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          cmake --install build
+          cmake -S test/packaging -B build-consumer \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/fyajl-install"
+          cmake --build build-consumer --parallel
+          ./build-consumer/consumer
+
+  fpm:
+    name: fpm (GCC 15)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: fortran-lang/setup-fortran@58ce1d6468104b254e86ec3bbf9c7107f39b73a5 # v1.11.3
+        with:
+          compiler: gcc
+          version: '15'
+
+      - name: Install fpm 0.13.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/fpm-bin"
+          fpm="$RUNNER_TEMP/fpm-bin/fpm"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/fortran-lang/fpm/releases/download/v0.13.0/fpm-0.13.0-linux-x86_64-gcc-12 \
+            --output "$fpm"
+          printf '%s  %s\n' 2e50a8649ac4136b9cf6b63c5d1b01adf26c02eedc18f32e16261c0ce655d46d "$fpm" | sha256sum --check
+          chmod +x "$fpm"
+          echo "$RUNNER_TEMP/fpm-bin" >> "$GITHUB_PATH"
+
+      - name: Test and run an example
+        run: |
+          "$FC" --version
+          fpm --version
+          fpm test --compiler "$FC"
+          fpm run --compiler "$FC" --example run-config -- example/run-config.json
+
+  release-archive:
+    name: Release archive (GCC 15)
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: fortran-lang/setup-fortran@58ce1d6468104b254e86ec3bbf9c7107f39b73a5 # v1.11.3
+        with:
+          compiler: gcc
+          version: '15'
+
+      - name: Verify and test the release tarball
+        run: |
+          "$FC" --version
+          version=$(<VERSION)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match VERSION ($version)." >&2
+            exit 1
+          fi
+          archive=$(scripts/make-release.sh "$RUNNER_TEMP")
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/fyajl-$version" -B build-release
+          cmake --build build-release --parallel
+          ctest --test-dir build-release --output-on-failure --no-tests=error

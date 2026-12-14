@@ -1,3 +1,7 @@
+[![CI](https://github.com/nncarlson/fyajl/actions/workflows/ci.yml/badge.svg)](https://github.com/nncarlson/fyajl/actions/workflows/ci.yml)
+[![Docs on Read the Docs](.github/docs-badge.svg)](https://fyajl.readthedocs.io/)
+[![Latest release](https://img.shields.io/github/v/release/nncarlson/fyajl)](https://github.com/nncarlson/fyajl/releases/latest)
+
 # fYAJL
 
 fYAJL is a pure Fortran streaming JSON parser. It delivers SAX-style events
