@@ -25,10 +25,13 @@ disabled by default.
 
 ## Documentation
 
-- [Installation guide](https://fyajl.readthedocs.io/en/latest/installation_guide.html)
+- [Installation Guide](https://fyajl.readthedocs.io/en/latest/installation_guide.html)
   covers getting the source, building and installing, and linking from a
   CMake project.
-- [Parser API](https://fyajl.readthedocs.io/en/latest/user_guide.html)
+- [Tutorial](https://fyajl.readthedocs.io/en/latest/laser-toolpath-tutorial.html)
+  walks through using parser callbacks to turn JSON laser toolpath commands
+  into timed path segments. The standalone project is in `example/tutorial`.
+- [User Guide](https://fyajl.readthedocs.io/en/latest/user_guide.html)
   describes the callbacks, parsing options, and error diagnostics.
 
 ## Installation

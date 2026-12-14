@@ -17,12 +17,12 @@ Download a release tarball
 Download the prepared ``fyajl-<version>.tar.gz`` archive for the version you
 want to build from the `fYAJL Releases page
 <https://github.com/nncarlson/fyajl/releases>`_. For example, unpack the
-1.0 archive as follows.
+2.0 archive as follows.
 
 .. code-block:: sh
 
-   tar -xzf fyajl-1.0.tar.gz
-   cd fyajl-1.0
+   tar -xzf fyajl-2.0.tar.gz
+   cd fyajl-2.0
 
 Clone the repository
 ~~~~~~~~~~~~~~~~~~~~
@@ -66,7 +66,7 @@ installed :ref:`fyajl_parser_type <fyajl>` module file. In your application's
    cmake_minimum_required(VERSION 3.20.2)
    project(my_app LANGUAGES Fortran)
 
-   find_package(fYAJL CONFIG REQUIRED)
+   find_package(fYAJL 2.0 CONFIG REQUIRED)
    add_executable(my_app my_app.f90)
    target_link_libraries(my_app PRIVATE fYAJL::fyajl)
 

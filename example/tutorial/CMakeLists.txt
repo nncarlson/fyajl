@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20.2)
+project(laser_toolpath LANGUAGES Fortran)
+find_package(fYAJL CONFIG REQUIRED)
+add_executable(read-toolpath toolpath.f90)
+target_link_libraries(read-toolpath PRIVATE fYAJL::fyajl)

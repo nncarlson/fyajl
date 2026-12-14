@@ -1,0 +1,10 @@
+[
+  ["laser", true],
+  ["moverel", [10, 0], 5],
+  ["laser", false],
+  ["moverel", [0, 1], 2],
+  ["laser", true],
+  ["moverel", [-10, 0], 5],
+  ["laser", false],
+  ["dwell", 0.5]
+]

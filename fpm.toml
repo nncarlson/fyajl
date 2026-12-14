@@ -4,6 +4,7 @@ license = "MIT"
 description = "A pure Fortran SAX-style JSON parser inspired by YAJL"
 
 [build]
+auto-examples = false
 auto-tests = false
 
 [install]
