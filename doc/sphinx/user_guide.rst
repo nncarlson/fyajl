@@ -425,16 +425,20 @@ Parsing a unit
      end of input, ``FYAJL_STATUS_CLIENT_CANCELED`` on callback rejection, or
      ``FYAJL_STATUS_ERROR`` for syntax, unit, read, or other parser errors.
 
-   Parsing begins at the unit's current position. In single-document mode,
-   a successful parse reads through the end of the file. In stop mode,
-   parsing stops at the document boundary and retains any input already
-   read past it. See :ref:`fyajl-successive-documents` for the return statuses
-   and unit positioning behavior.
+   Parsing begins at the unit's current position, which must be
+   determinate. [#unit-position]_ In single-document mode, a successful parse
+   reads through the end of the file. In stop mode, parsing stops at the
+   document boundary and retains any input already read past it.
+   See :ref:`fyajl-successive-documents` for the return statuses and unit
+   positioning behavior.
 
    Call ``init`` before the first parse and before starting another
    single-document parse. For input from pipes, terminals, devices, or
    generated pseudo-files, supply chunks through
    :ref:`parse_buffer <fyajl-parse-buffer>`.
+
+.. [#unit-position] An I/O error on the unit can leave its position
+   indeterminate.
 
 The following sequence uses the parser and callback object declared in the
 overview.
