@@ -41,10 +41,10 @@ Choosing an input method
    * - One document in a character string
      - ``parse_string``
      - :ref:`fyajl-single-document`
-   * - One document in an open unit
+   * - One document in an ordinary file
      - ``parse_unit``
      - :ref:`fyajl-single-document`
-   * - Successive documents in an open unit
+   * - Successive documents in an ordinary file
      - Repeated ``parse_unit`` calls in stop mode
      - :ref:`fyajl-successive-documents`
    * - Application-managed input chunks
@@ -416,20 +416,25 @@ Parsing a unit
 
    call parser%parse_unit(unit, stat)
 
-   Parse from the unit's current position.
-
    * ``unit`` is a scalar default ``integer`` with ``intent(in)``. It identifies
-     an open unit with ``access='stream'``, ``form='unformatted'``, and
-     ``action='read'`` or ``action='readwrite'``. The application opens and closes
-     the unit.
+     an open unit connected to an ordinary file, including a scratch file,
+     with ``access='stream'``, ``form='unformatted'``, and ``action='read'``
+     or ``action='readwrite'``. The file's contents and size must remain
+     unchanged throughout the parsing session. The unit remains open.
    * With stop mode disabled, ``stat`` is ``FYAJL_STATUS_OK`` on success through
      end of input, ``FYAJL_STATUS_CLIENT_CANCELED`` on callback rejection, or
      ``FYAJL_STATUS_ERROR`` for syntax, unit, read, or other parser errors.
 
-   Call ``init`` before the first parse. The method buffers input and signals
-   end of input internally. Call ``init`` before starting another
-   single-document parse. For stop mode and its return statuses, see
-   :ref:`fyajl-successive-documents`.
+   Parsing begins at the unit's current position. In single-document mode,
+   a successful parse reads through the end of the file. In stop mode,
+   parsing stops at the document boundary and retains any input already
+   read past it. See :ref:`fyajl-successive-documents` for the return statuses
+   and unit positioning behavior.
+
+   Call ``init`` before the first parse and before starting another
+   single-document parse. For input from pipes, terminals, devices, or
+   generated pseudo-files, supply chunks through
+   :ref:`parse_buffer <fyajl-parse-buffer>`.
 
 The following sequence uses the parser and callback object declared in the
 overview.
@@ -546,7 +551,6 @@ Unit position and buffering
 The parser reads ahead to fill its buffer, so the external unit can be
 positioned beyond the last completed document. Keep the same connection open
 and leave the input position under the parser's control for the session.
-On a pipe, filling the buffer may wait for further input or EOF.
 
 .. _fyajl-errors:
 

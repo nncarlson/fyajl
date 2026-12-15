@@ -559,9 +559,10 @@ The complete driver is short:
 
 
 The builder is declared with ``target`` because the parser retains a reference
-to it. It remains alive for the entire parse. The application opens and closes
-the input unit; ``parse_unit`` requires unformatted stream access and handles
-buffering and end-of-input processing itself.
+to it. It remains alive for the entire parse. The application opens the input
+file for unformatted stream access, keeps its contents and size fixed while
+parsing, and closes the unit afterward. ``parse_unit`` handles buffering and
+end-of-input processing.
 
 Calling ``parser%init(builder)`` selects strict JSON and prepares a new parser
 session. It does not reset the builder. This driver reads one document with a

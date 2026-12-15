@@ -811,6 +811,12 @@ contains
     long_text = repeat('x', 10000)
     call verify_unit_input('unit / span chunks and parse the final short chunk', &
         '["' // long_text // '",42]', FYAJL_STATUS_OK, '[|S' // long_text // '|I42|]|')
+    call verify_unit_input('unit / finish a number at a full buffer boundary', &
+        repeat(' ', 4094) // '42', FYAJL_STATUS_OK, 'I42|')
+    call verify_unit_input('unit / start at a caller-selected position', &
+        'prefix' // repeat(' ', 4096) // '42', FYAJL_STATUS_OK, 'I42|', skip=6)
+    call verify_unit_input('unit / start at the terminal position', '42', FYAJL_STATUS_NO_DOCUMENT, '', &
+        stop_at_document, skip=2)
     call verify_unit_input('unit / finish a number at EOF', '42', FYAJL_STATUS_OK, 'I42|')
     call verify_unit_input('unit / accept trailing comments', '{}/* tail */', FYAJL_STATUS_OK, '{|}|', comments)
     call verify_unit_input('unit / reject a second value', '{} []', FYAJL_STATUS_ERROR, '{|}|')
@@ -840,15 +846,20 @@ contains
     rewind(unit)
   end subroutine open_test_unit
 
-  subroutine verify_unit_input (name, input, expected_status, expected_trace, options)
+  subroutine verify_unit_input (name, input, expected_status, expected_trace, options, skip)
     character(*), intent(in) :: name, input, expected_trace
     integer, intent(in) :: expected_status
-    integer, intent(in), optional :: options
+    integer, intent(in), optional :: options, skip
     type(fyajl_parser) :: parser
     type(recorder), target :: callbacks
-    integer :: unit, stat
+    integer :: unit, stat, char_units, end_position, file_size
+    logical :: opened
 
     call open_test_unit(unit, input)
+    if (present(skip)) then
+      inquire(iolength=char_units) ' '
+      read(unit, pos=1 + skip*char_units)
+    end if
     callbacks%trace = ''
     if (present(options)) then
       call parser%init(callbacks, options, stat)
@@ -861,12 +872,18 @@ contains
       call parser%init(callbacks)
     end if
     call parser%parse_unit(unit, stat)
-    close(unit)
+    inquire(unit=unit, opened=opened)
     if (stat /= expected_status) then
       case_detail = 'Unexpected status ' // decimal(stat) // ' ' // parser%get_error()
     else if (callbacks%trace /= expected_trace) then
       case_detail = 'Unexpected callback trace.'
+    else if (.not. opened) then
+      case_detail = 'Parsing closed the input unit.'
+    else if (stat == FYAJL_STATUS_OK .or. stat == FYAJL_STATUS_NO_DOCUMENT) then
+      inquire(unit=unit, pos=end_position, size=file_size)
+      if (end_position /= file_size + 1) case_detail = 'The unit did not reach the terminal position.'
     end if
+    if (opened) close(unit)
     call report_case(name)
   end subroutine verify_unit_input
 
@@ -875,7 +892,7 @@ contains
     integer, intent(in) :: options
     type(fyajl_parser) :: parser
     type(recorder), target :: callbacks
-    integer :: unit, stat, read_position, next_position
+    integer :: unit, stat, read_position, next_position, char_units
 
     call open_test_unit(unit, '/* lead */42[1] ! separator' // lf // &
         '/*' // repeat('x', 10000) // '*/ true /* block */ // tail')
@@ -887,6 +904,10 @@ contains
         call parser%next_document(unit, stat)
         if (.not. check_ok(parser, stat)) exit documents
         if (.not. check(callbacks%events == 0, 'A callback ran during the first probe')) exit documents
+        inquire(iolength=char_units) ' '
+        inquire(unit=unit, pos=next_position)
+        if (.not. check(next_position == 1 + len('/* lead */4')*char_units, &
+            'The first probe read past the first character of the document')) exit documents
       end if
 
       call parser%parse_unit(unit, stat)

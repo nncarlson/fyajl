@@ -139,7 +139,7 @@ module fyajl_parser_type
     class(fyajl_callbacks), pointer :: callbacks => null()
     integer :: state = uninitialized
     integer :: input_mode = input_unselected, unit = 0
-    logical :: unit_at_eof = .false.
+    integer(int64) :: unit_remaining = 0
     character(unit_buffer_size), allocatable :: unit_buffer
     integer :: unit_first = 1, unit_last = 0
     logical :: allow_trailing_commas = .false.
@@ -323,7 +323,7 @@ contains
       this%unit_first = this%unit_first + 1
     end do
 
-    if (this%unit_at_eof .and. this%unit_first > this%unit_last) then
+    if (this%unit_remaining == 0 .and. this%unit_first > this%unit_last) then
       call finish_input(this, stat)
     else
       stat = current_status(this)
@@ -337,7 +337,8 @@ contains
     logical :: first_call, opened
     character(12) :: access, form, action
     character(512) :: iom
-    integer :: ios
+    integer :: ios, char_units
+    integer(int64) :: file_size, file_pos, remaining
 
     first_call = this%input_mode == input_unselected
     if (.not. select_input_mode(this, unit_input)) then
@@ -361,12 +362,22 @@ contains
       else if (action /= 'READ' .and. action /= 'READWRITE') then
         call fail(this, 'Input unit is not open for reading')
       else
-        this%unit = unit
-        allocate(this%unit_buffer, stat=ios)
-        if (ios == 0) then
-          this%unit_buffer = ''
+        inquire(unit=unit, pos=file_pos, size=file_size, iostat=ios, iomsg=iom)
+        if (ios /= 0) then
+          call fail_io(this, 'Unit inquiry', ios, iom)
+        else if (file_pos < 1 .or. file_size < 0) then
+          call fail(this, 'Unable to determine the input file position or size')
         else
-          call fail(this, 'Unable to allocate the unit input buffer')
+          inquire(iolength=char_units) ' '
+          remaining = max(0_int64, file_size - (file_pos - 1))
+          if (mod(remaining, int(char_units, int64)) /= 0) then
+            call fail(this, 'Input file ends with an incomplete character')
+          else
+            this%unit = unit
+            this%unit_remaining = remaining / char_units
+            allocate(this%unit_buffer, stat=ios)
+            if (ios /= 0) call fail(this, 'Unable to allocate the unit input buffer')
+          end if
         end if
       end if
     else if (this%unit /= unit) then
@@ -386,34 +397,29 @@ contains
     stat = current_status(this)
   end subroutine begin_unit_input
 
-  ! A failed input statement leaves its input item undefined. Read single
-  ! bytes so EOF does not discard a partially filled chunk.
+  ! The file extent is fixed for the session. Read only the characters
+  ! remaining on the unit so that the last read does not encounter EOF.
   logical function unit_input_available(this, limit) result(available)
     class(fyajl_parser), intent(inout) :: this
     integer, intent(in) :: limit
-    character :: byte
     character(512) :: iom
-    integer :: i, ios
+    integer :: count, ios
 
     available = this%unit_first <= this%unit_last
-    if (available .or. this%unit_at_eof) return
-    this%unit_first = 1
-    this%unit_last = 0
-    do i = 1, limit
-      read(this%unit, iostat=ios, iomsg=iom) byte
-      select case (ios)
-      case (0)
-        this%unit_buffer(i:i) = byte
-        this%unit_last = i
-      case (iostat_end)
-        this%unit_at_eof = .true.
-        exit
-      case default
-        call fail_io(this, 'Read', ios, iom)
-        return
-      end select
-    end do
-    available = this%unit_last > 0
+    if (available .or. this%unit_remaining == 0) return
+    count = int(min(int(limit, int64), this%unit_remaining))
+    read(this%unit, iostat=ios, iomsg=iom) this%unit_buffer(:count)
+    select case (ios)
+    case (0)
+      this%unit_first = 1
+      this%unit_last = count
+      this%unit_remaining = this%unit_remaining - count
+      available = .true.
+    case (iostat_end)
+      call fail(this, 'Unexpected end of file while reading input unit')
+    case default
+      call fail_io(this, 'Read', ios, iom)
+    end select
   end function unit_input_available
 
   subroutine fail_io(this, operation, ios, iom)
