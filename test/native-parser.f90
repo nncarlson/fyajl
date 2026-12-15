@@ -251,11 +251,20 @@ contains
     call verify_partitions('grammar / top-level false', 'false', 'false|')
     call verify_partitions('grammar / top-level empty string', '""', 'S|')
     call verify_partitions('numbers / real underflow to zero', '1e-999', real_event(0.0_real64) // '|')
+    call verify_partitions('numbers / negative real underflow to zero', '-1e-999', real_event(-0.0_real64) // '|')
+    call verify_partitions('numbers / real subnormal', '1.1125369292536007e-308', &
+        real_event(tiny(0.0_real64)/2) // '|')
+    call verify_partitions('numbers / largest finite real', '1.7976931348623157e308', &
+        real_event(huge(0.0_real64)) // '|')
+    call verify_partitions('numbers / full token buffer followed by a shorter real', &
+        '[1.25' // repeat('0', 124) // ',2.5]', &
+        '[|' // real_event(1.25_real64) // '|' // real_event(2.5_real64) // '|]|')
     call verify_partitions('numbers / signed integer bounds', '[-9223372036854775808,9223372036854775807]', &
         '[|I-9223372036854775808|I9223372036854775807|]|')
     call verify_partitions('numbers / positive integer overflow', '9223372036854775808')
     call verify_partitions('numbers / negative integer overflow', '-9223372036854775809')
-    call verify_partitions('numbers / real overflow', '1e999')
+    call verify_partitions('numbers / positive real overflow', '1e999')
+    call verify_partitions('numbers / negative real overflow', '-1e999')
     call verify_partitions('strings / invalid escape', '"' // bs // 'q"')
     call verify_partitions('strings / unfinished escape', '"' // bs)
     call verify_partitions('strings / unclosed string', '"open')

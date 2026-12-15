@@ -7,6 +7,7 @@
 module fyajl_parser_type
 
   use, intrinsic :: iso_fortran_env, only: int64, real64, iostat_end
+  use, intrinsic :: iso_c_binding, only: c_char, c_double, c_ptr, c_loc, c_associated, c_null_char
   implicit none
   private
 
@@ -49,6 +50,15 @@ module fyajl_parser_type
       character(*), intent(in) :: value
       character(:), allocatable, intent(out) :: message
     end subroutine
+  end interface
+
+  interface
+    function c_strtod(text, endptr) bind(C, name="strtod") result(value)
+      import c_ptr, c_double
+      type(c_ptr), value :: text
+      type(c_ptr), intent(out) :: endptr
+      real(c_double) :: value
+    end function c_strtod
   end interface
 
   integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2, &
@@ -117,7 +127,7 @@ module fyajl_parser_type
     logical :: validate_utf8 = .true.
     logical :: newline_pending = .false., token_after_newline = .false.
     type(source_position) :: token_start
-    character(:), allocatable :: text  ! reusable token buffer
+    character(kind=c_char, len=:), allocatable :: text  ! token buffer with one extra byte for NUL
     integer :: length = 0, number_state = number_start
     integer :: unicode_unit = 0, unicode_digits = 0, high_surrogate = 0
     integer :: utf8_remaining = 0, utf8_min = 128, utf8_max = 191
@@ -775,7 +785,7 @@ contains
         end if
         call this%callbacks%integer_value(integer_value, message)
       else
-        call convert_real(this%lexer%text(:this%lexer%length), real_value, ios)
+        call convert_real(this%lexer%text, this%lexer%length, real_value, ios)
         if (ios /= 0) then
           call fail(this, 'Real out of range or conversion failed', this%lexer%token_start)
           return
@@ -798,32 +808,35 @@ contains
 
   end subroutine dispatch
 
-  ! Convert a syntax-checked number token with an internal READ. Mask the
-  ! supported overflow, underflow, and inexact traps during conversion so the
-  ! parser can handle failures. Return a nonzero ios if the READ fails or the
-  ! result is nonfinite. Restore the caller's IEEE modes and flags before
-  ! returning to DISPATCH.
+  ! Convert a syntax-checked number token with strtod. This prototype assumes
+  ! the C numeric locale, round-to-nearest, and c_double == real64. Mask the
+  ! supported overflow, underflow, and inexact traps during conversion, then
+  ! restore the caller's IEEE modes and flags before returning to DISPATCH.
 
-  subroutine convert_real(text, value, ios)
+  subroutine convert_real(text, length, value, ios)
 
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     use, intrinsic :: ieee_exceptions, only: ieee_status_type, ieee_get_status, ieee_set_status, &
         ieee_support_halting, ieee_set_halting_mode, ieee_overflow, ieee_underflow, ieee_inexact
 
-    character(*), intent(in) :: text
+    character(kind=c_char, len=*), target, intent(inout) :: text
+    integer, intent(in) :: length
     real(real64), intent(out) :: value
     integer, intent(out) :: ios
 
     type(ieee_status_type) :: saved
+    type(c_ptr) :: endptr
+    integer :: terminator
 
+    terminator = length + 1
+    text(terminator:terminator) = c_null_char
     call ieee_get_status(saved)
     if (ieee_support_halting(ieee_overflow)) call ieee_set_halting_mode(ieee_overflow, .false.)
     if (ieee_support_halting(ieee_underflow)) call ieee_set_halting_mode(ieee_underflow, .false.)
     if (ieee_support_halting(ieee_inexact)) call ieee_set_halting_mode(ieee_inexact, .false.)
-    read(text, *, iostat=ios) value
-    if (ios == 0) then
-      if (.not. ieee_is_finite(value)) ios = 1
-    end if
+    value = c_strtod(c_loc(text(1:1)), endptr)
+    ios = 0
+    if (.not. c_associated(endptr, c_loc(text(terminator:terminator))) .or. .not. ieee_is_finite(value)) ios = 1
     call ieee_set_status(saved)
 
   end subroutine convert_real
@@ -1759,7 +1772,7 @@ contains
     type(source_position), intent(in) :: position
     if (.not. allocated(this%text)) then
       call this%grow_text(position)
-    else if (this%length == len(this%text)) then
+    else if (this%length == len(this%text) - 1) then
       call this%grow_text(position)
     end if
     if (allocated(this%message)) return
@@ -1773,7 +1786,7 @@ contains
     class(scanner), intent(inout) :: this
     type(source_position), intent(in) :: position
 
-    character(:), allocatable :: text
+    character(kind=c_char, len=:), allocatable :: text
     integer :: capacity, ios
 
     if (this%length == token_limit) then
@@ -1783,8 +1796,8 @@ contains
       return
     end if
 
-    capacity = max(128, 2*this%length)
-    allocate(character(min(token_limit, capacity)) :: text, stat=ios)
+    capacity = min(token_limit, max(128, 2*this%length))
+    allocate(character(kind=c_char, len=capacity + 1) :: text, stat=ios)
     if (ios /= 0) then
       this%message = 'Unable to allocate JSON token storage'
       this%error_at = position
