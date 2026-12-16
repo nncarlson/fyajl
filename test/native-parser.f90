@@ -112,6 +112,7 @@ contains
 end module parser_test_callbacks
 
 program native_parser_test
+  use, intrinsic :: iso_c_binding, only: c_double
   use, intrinsic :: iso_fortran_env, only: output_unit, real64
   use fyajl_parser_type
   use parser_test_callbacks, only: recorder, real_event
@@ -139,8 +140,9 @@ program native_parser_test
     call unicode_tests()
     call diagnostic_tests()
     call buffer_and_depth_tests()
-    call restore_ieee_state()
-    call report_case('numbers / restore IEEE inexact state')
+    call restore_ieee_state(0)
+    call report_case('numbers / READ rounding and IEEE state restoration')
+    call strtod_tests()
     blocks = 2000
   end if
   call stream_test(blocks)
@@ -319,6 +321,25 @@ contains
       end do
     end block
   end subroutine partition_tests
+
+  subroutine strtod_tests ()
+    if (c_double /= real64) then
+      call skip_case('strtod requires c_double == real64')
+      call report_case('numbers / strtod conversion')
+      return
+    end if
+
+    call verify_partitions('numbers / strtod full token buffer and signed zero', &
+        '[1.25' // repeat('0', 124) // ',-0.0]', &
+        '[|' // real_event(1.25_real64) // '|' // real_event(-0.0_real64) // '|]|', FYAJL_USE_STRTOD)
+    call verify_partitions('numbers / strtod subnormal and underflow to signed zero', &
+        '[1.1125369292536007e-308,-1e-999]', &
+        '[|' // real_event(tiny(0.0_real64)/2) // '|' // real_event(-0.0_real64) // '|]|', FYAJL_USE_STRTOD)
+    call verify_partitions('numbers / strtod positive overflow', '1e999', options=FYAJL_USE_STRTOD)
+    call verify_partitions('numbers / strtod negative overflow', '-1e999', options=FYAJL_USE_STRTOD)
+    call restore_ieee_state(FYAJL_USE_STRTOD)
+    call report_case('numbers / strtod rounding and IEEE state restoration')
+  end subroutine strtod_tests
 
   subroutine verify_partitions (name, input, expected, options)
     character(*), intent(in) :: name, input
@@ -1549,13 +1570,17 @@ contains
     if (.not. check(index(parser%get_error(), 'nesting depth') > 0, 'Missing depth limit diagnostic')) return
   end subroutine too_deep
 
-  subroutine restore_ieee_state ()
+  subroutine restore_ieee_state (options)
+    use, intrinsic :: ieee_arithmetic, only: ieee_down, ieee_round_type, ieee_support_rounding, &
+        ieee_get_rounding_mode, ieee_set_rounding_mode, operator(==)
     use, intrinsic :: ieee_exceptions, only: ieee_status_type, ieee_get_status, ieee_set_status, ieee_inexact, &
         ieee_support_halting, ieee_get_halting_mode, ieee_set_halting_mode, ieee_get_flag, ieee_set_flag
+    integer, intent(in) :: options
     type(fyajl_parser) :: parser
     integer :: stat
     type(recorder), target :: callbacks
     type(ieee_status_type) :: saved
+    type(ieee_round_type) :: rounding
     logical :: halting, raised
 
     if (.not. ieee_support_halting(ieee_inexact)) then
@@ -1563,18 +1588,27 @@ contains
       return
     end if
 
-    callbacks%keep_trace = .false.
-    call parser%init(callbacks)
+    if (.not. ieee_support_rounding(ieee_down, 0.0_real64)) then
+      call skip_case('Compiler does not support downward IEEE rounding')
+      return
+    end if
+
+    callbacks%trace = ''
+    call parser%init(callbacks, options, stat)
+    if (.not. check_ok(parser, stat)) return
     call ieee_get_status(saved)
+    call ieee_set_rounding_mode(ieee_down)
     call ieee_set_flag(ieee_inexact, .false.)
     call ieee_set_halting_mode(ieee_inexact, .true.)
-    call parser%parse_buffer('0.1 ', stat)
+    call parser%parse_buffer('[0.1,-0.1]', stat)
+    call ieee_get_rounding_mode(rounding)
     call ieee_get_halting_mode(ieee_inexact, halting)
     call ieee_get_flag(ieee_inexact, raised)
     call ieee_set_status(saved)
 
     if (.not. check_ok(parser, stat)) return
-    if (.not. check(callbacks%events == 1, 'Expected a real callback for 0.1')) return
+    if (.not. check_trace(callbacks%trace, '[|' // real_event(0.1_real64) // '|' // real_event(-0.1_real64) // '|]|')) return
+    if (.not. check(rounding == ieee_down, 'Parser changed the caller rounding mode')) return
     if (.not. check(halting, 'Parser left inexact halting disabled')) return
     if (.not. check(.not. raised, 'Conversion left the inexact flag set')) return
     call parser%complete_parse(stat)
