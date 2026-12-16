@@ -166,8 +166,9 @@ module fyajl_parser_type
     type(source_position) :: position
     logical :: previous_cr = .false.
     character :: history(history_size) = ' '
-    integer(int64) :: saved_token_start = 0
-    type(source_excerpt) :: saved_token_excerpt
+    type(source_position) :: saved_token_position = source_position(byte=0_int64)
+    integer(int64) :: saved_next_byte = 0
+    character :: saved_history(history_size) = ' '
     type(parser_diagnostic) :: diagnostic
   contains
     procedure :: complete_parse, bytes_consumed, get_error, parse_unit, parse_string, next_document
@@ -415,7 +416,7 @@ contains
         ! The scanner is between tokens and all containers have closed.
         ! Preserve the source position, buffered input, and callback association.
         this%root = root_value
-        this%saved_token_start = 0
+        this%saved_token_position%byte = 0
         this%state = active
       end if
     end if
@@ -1013,12 +1014,14 @@ contains
     end select
     this%previous_cr = byte == cr
 
-    ! Save a long token's opening while the full excerpt is still in history.
+    ! Copy the raw context before the token opening falls out of history.
+    ! Format the excerpt only if a diagnostic points to that opening.
     if (this%position%byte - this%lexer%token_start%byte == excerpt_lookahead) then
       select case (this%lexer%state)
       case (in_string, in_escape, in_number, in_unicode, expect_low_backslash, expect_low_u)
-        this%saved_token_excerpt = make_excerpt(this, this%lexer%token_start, '', .false.)
-        this%saved_token_start = this%lexer%token_start%byte
+        this%saved_history = this%history
+        this%saved_next_byte = this%position%byte
+        this%saved_token_position = this%lexer%token_start
       end select
     end if
 
@@ -1029,30 +1032,32 @@ contains
   ! later bytes come from FOLLOWING, the unconsumed input for the excerpt.
   ! The requested position must be within the retained history or FOLLOWING.
 
-  pure character function source_byte(this, offset, following)
-    class(fyajl_parser), intent(in) :: this
+  pure character function source_byte(history, next_byte, offset, following)
+    character, intent(in) :: history(history_size)
+    integer(int64), intent(in) :: next_byte
     integer(int64), intent(in) :: offset
     character(*), intent(in) :: following
     integer :: i
-    if (offset < this%position%byte) then
-      source_byte = this%history(history_slot(offset))
+    if (offset < next_byte) then
+      source_byte = history(history_slot(offset))
     else
-      i = int(offset - this%position%byte) + 1
+      i = int(offset - next_byte) + 1
       source_byte = following(i:i)
     end if
   end function
 
-  ! Reuse a long token's saved excerpt for errors at its opening byte.
+  ! Use the saved history for errors at the opening byte of a long token.
   ! Otherwise, build the excerpt from the history and available input.
   subroutine capture_excerpt(this, following, more)
     class(fyajl_parser), intent(inout) :: this
     character(*), intent(in) :: following
     logical, intent(in) :: more
 
-    if (this%diagnostic%position%byte == this%saved_token_start) then
-      this%diagnostic%excerpt = this%saved_token_excerpt
+    if (this%diagnostic%position%byte == this%saved_token_position%byte) then
+      this%diagnostic%excerpt = make_excerpt(this%saved_history, this%saved_next_byte, &
+                                            this%saved_token_position, '', .false.)
     else
-      this%diagnostic%excerpt = make_excerpt(this, this%diagnostic%position, following, more)
+      this%diagnostic%excerpt = make_excerpt(this%history, this%position%byte, this%diagnostic%position, following, more)
     end if
   end subroutine capture_excerpt
 
@@ -1060,9 +1065,10 @@ contains
   ! width and the right context by source bytes. Both ends keep complete
   ! UTF-8 characters and their common combining accents together.
 
-  function make_excerpt(this, at, following, more) result(excerpt)
+  function make_excerpt(history, next_byte, at, following, more) result(excerpt)
 
-    class(fyajl_parser), intent(in) :: this
+    character, intent(in) :: history(history_size)
+    integer(int64), intent(in) :: next_byte
     type(source_position), intent(in) :: at
     character(*), intent(in) :: following
     logical, intent(in) :: more
@@ -1074,14 +1080,14 @@ contains
     logical :: truncate_left, truncate_right
 
     line_start = at%byte - at%column + 1
-    offset = max(line_start, this%position%byte - history_size)
-    available_end = this%position%byte + len(following)
+    offset = max(line_start, next_byte - history_size)
+    available_end = next_byte + len(following)
 
     ! The history can start partway through a UTF-8 character.
     truncate_left = offset > line_start
     if (truncate_left) then
       do while (offset < at%byte)
-        code = iachar(source_byte(this, offset, following))
+        code = iachar(source_byte(history, next_byte, offset, following))
         if (code < 128 .or. code > 191) exit
         offset = offset + 1
       end do
@@ -1090,7 +1096,7 @@ contains
     last = 0
     left_width = 0
     do while (offset < at%byte)
-      item = excerpt_character_at(this, offset, at%byte, following)
+      item = excerpt_character_at(history, next_byte, offset, at%byte, following)
       last = last + 1
       characters(last) = item
       left_width = left_width + item%width
@@ -1115,11 +1121,11 @@ contains
     truncate_right = more
     base_character = last + 1
     do while (offset < available_end)
-      if (is_newline(source_byte(this, offset, following))) then
+      if (is_newline(source_byte(history, next_byte, offset, following))) then
         truncate_right = .false.
         exit
       end if
-      item = excerpt_character_at(this, offset, available_end, following)
+      item = excerpt_character_at(history, next_byte, offset, available_end, following)
       if (offset - at%byte + item%byte_count > excerpt_right_bytes) then
         if (item%width == 0) last = base_character - 1
         truncate_right = .true.
@@ -1147,14 +1153,15 @@ contains
   ! A printable character uses one column, except that the Combining
   ! Diacritical Marks block (U+0300 through U+036F) adds no width.
   ! Escape control bytes and malformed UTF-8 so the excerpt stays readable.
-  function excerpt_character_at(this, offset, limit, following) result(item)
-    class(fyajl_parser), intent(in) :: this
+  function excerpt_character_at(history, next_byte, offset, limit, following) result(item)
+    character, intent(in) :: history(history_size)
+    integer(int64), intent(in) :: next_byte
     integer(int64), intent(in) :: offset, limit
     character(*), intent(in) :: following
     type(excerpt_character) :: item
     integer :: code, length, codepoint
 
-    item = excerpt_character(source_byte(this, offset, following), 1, 1, 1)
+    item = excerpt_character(source_byte(history, next_byte, offset, following), 1, 1, 1)
     code = iachar(item%text(1:1))
     select case (code)
     case (32:126)
@@ -1163,7 +1170,7 @@ contains
       item = excerpt_character(backslash // 't', 1, 2, 2)
       return
     case (194:244)
-      call read_excerpt_utf8(this, offset, limit, following, code, item%text, length, codepoint)
+      call read_excerpt_utf8(history, next_byte, offset, limit, following, code, item%text, length, codepoint)
       if (length > 0) then
         item%byte_count = length
         item%length = length
@@ -1179,8 +1186,9 @@ contains
 
   ! Decode a character whose leading byte is in 194:244. A zero length
   ! leaves the caller at the first byte of an invalid or incomplete sequence.
-  pure subroutine read_excerpt_utf8(this, offset, limit, following, lead, bytes, length, codepoint)
-    class(fyajl_parser), intent(in) :: this
+  pure subroutine read_excerpt_utf8(history, next_byte, offset, limit, following, lead, bytes, length, codepoint)
+    character, intent(in) :: history(history_size)
+    integer(int64), intent(in) :: next_byte
     integer(int64), intent(in) :: offset, limit
     character(*), intent(in) :: following
     integer, intent(in) :: lead
@@ -1206,7 +1214,7 @@ contains
     if (required > limit - offset) return
 
     do i = 2, required
-      bytes(i:i) = source_byte(this, offset + (i - 1), following)
+      bytes(i:i) = source_byte(history, next_byte, offset + (i - 1), following)
       code = iachar(bytes(i:i))
       if (code < 128 .or. code > 191) return
       codepoint = 64 * codepoint + code - 128
