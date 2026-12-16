@@ -377,6 +377,16 @@ Document boundaries
    :ref:`chunked input <fyajl-chunked-successive>`. Whole-string parsing
    requires it to be disabled.
 
+Real conversion
+~~~~~~~~~~~~~~~
+
+``FYAJL_USE_STRTOD``
+   Use the C runtime's ``strtod`` for real numbers. The default is Fortran
+   internal ``READ``. This option requires ``c_double == real64``. The caller
+   must keep the C numeric locale active while parsing. ``strtod`` can change
+   C ``errno``, including when the parser accepts a finite underflowed value.
+   Use the parser's status to determine whether parsing succeeded.
+
 .. _fyajl-single-document:
 
 Parsing a single document
@@ -651,7 +661,17 @@ real callback.
 
 The parser reports integer overflow and failed or non-finite real
 conversions as errors. If the runtime conversion succeeds, real underflow
-can yield a finite subnormal value or zero.
+can yield a finite subnormal value or signed zero.
+
+Real conversion requests round-to-nearest and masks supported overflow,
+underflow, and inexact traps. The other IEEE modes come from entry to the
+public parsing call that completes the number. A single ``parse_unit`` call
+uses the same conversion modes across its internal buffers and at end of
+input. Each direct ``parse_buffer`` call and ``complete_parse`` use their own
+entry modes. Keep the relevant modes consistent across calls if the input
+is split across calls and requires consistent conversion behavior. The
+parser restores the current IEEE state before delivering a value or reporting
+a conversion error.
 
 Resource limits
 ~~~~~~~~~~~~~~~

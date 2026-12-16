@@ -7,6 +7,8 @@
 module fyajl_parser_type
 
   use, intrinsic :: iso_fortran_env, only: int64, real64, iostat_end
+  use, intrinsic :: iso_c_binding, only: c_char, c_double, c_ptr, c_loc, c_associated, c_null_char
+  use, intrinsic :: ieee_exceptions, only: ieee_modes_type, ieee_get_modes
   implicit none
   private
 
@@ -51,15 +53,25 @@ module fyajl_parser_type
     end subroutine
   end interface
 
+  interface
+    function c_strtod(text, endptr) bind(C, name="strtod") result(value)
+      import c_ptr, c_double
+      type(c_ptr), value :: text
+      type(c_ptr), intent(out) :: endptr
+      real(c_double) :: value
+    end function c_strtod
+  end interface
+
   integer, parameter, public :: FYAJL_STATUS_OK = 0, FYAJL_STATUS_CLIENT_CANCELED = 1, FYAJL_STATUS_ERROR = 2, &
       FYAJL_STATUS_DONE = 3, FYAJL_STATUS_NO_DOCUMENT = 4
   public :: fyajl_get_version
 
   integer, parameter, public :: FYAJL_ALLOW_COMMENTS = 1, FYAJL_DONT_VALIDATE_STRINGS = 2, FYAJL_STOP_AFTER_DOCUMENT = 4, &
       FYAJL_ALLOW_BANG_COMMENTS = 32, &
-      FYAJL_ALLOW_TRAILING_COMMAS = 64, FYAJL_ALLOW_LEADING_DECIMAL_POINT = 128
+      FYAJL_ALLOW_TRAILING_COMMAS = 64, FYAJL_ALLOW_LEADING_DECIMAL_POINT = 128, FYAJL_USE_STRTOD = 256
   integer, parameter :: known_options = iany([FYAJL_ALLOW_COMMENTS, FYAJL_DONT_VALIDATE_STRINGS, &
-      FYAJL_STOP_AFTER_DOCUMENT, FYAJL_ALLOW_BANG_COMMENTS, FYAJL_ALLOW_TRAILING_COMMAS, FYAJL_ALLOW_LEADING_DECIMAL_POINT])
+      FYAJL_STOP_AFTER_DOCUMENT, FYAJL_ALLOW_BANG_COMMENTS, FYAJL_ALLOW_TRAILING_COMMAS, &
+      FYAJL_ALLOW_LEADING_DECIMAL_POINT, FYAJL_USE_STRTOD])
 
   integer, parameter :: uninitialized = 0, active = 1, completed = 2, failed = 3, canceled = 4
   integer, parameter :: input_unselected = 0, buffer_input = 1, unit_input = 2, string_input = 3
@@ -117,7 +129,7 @@ module fyajl_parser_type
     logical :: validate_utf8 = .true.
     logical :: newline_pending = .false., token_after_newline = .false.
     type(source_position) :: token_start
-    character(:), allocatable :: text  ! reusable token buffer
+    character(kind=c_char, len=:), allocatable :: text  ! token buffer with one extra byte for NUL
     integer :: length = 0, number_state = number_start
     integer :: unicode_unit = 0, unicode_digits = 0, high_surrogate = 0
     integer :: utf8_remaining = 0, utf8_min = 128, utf8_max = 191
@@ -144,6 +156,9 @@ module fyajl_parser_type
     integer :: unit_first = 1, unit_last = 0
     logical :: allow_trailing_commas = .false.
     logical :: stop_after_document = .false.
+    logical :: use_strtod = .false.
+    type(ieee_modes_type) :: real_modes
+    logical :: real_modes_ready = .false.
     type(scanner) :: lexer
     integer :: root = root_value
     integer, allocatable :: stack(:)
@@ -190,6 +205,13 @@ contains
       return
     end if
 
+    this%use_strtod = iand(options, FYAJL_USE_STRTOD) /= 0
+    if (this%use_strtod .and. c_double /= real64) then
+      call fail(this, 'strtod requires c_double and real64 to be the same kind')
+      stat = FYAJL_STATUS_ERROR
+      return
+    end if
+
     this%callbacks => callbacks
     this%state = active
     this%lexer%allow_comments = iand(options, FYAJL_ALLOW_COMMENTS) /= 0
@@ -216,6 +238,7 @@ contains
       return
     end if
 
+    call capture_real_modes(this)
     call parse_input(this, len(text, kind=int64), text, stat)
     if (stat == FYAJL_STATUS_OK) call finish_input(this, stat)
   end subroutine parse_string
@@ -226,6 +249,7 @@ contains
     integer, intent(out) :: stat
     ! Sequence association views the scalar string as length-one characters.
     if (select_input_mode(this, buffer_input)) then
+      call capture_real_modes(this)
       call parse_input(this, len(buffer, kind=int64), buffer, stat)
     else
       stat = FYAJL_STATUS_ERROR
@@ -237,6 +261,7 @@ contains
     character, intent(in) :: buffer(:)
     integer, intent(out) :: stat
     if (select_input_mode(this, buffer_input)) then
+      call capture_real_modes(this)
       call parse_input(this, size(buffer, kind=int64), buffer, stat)
     else
       stat = FYAJL_STATUS_ERROR
@@ -268,6 +293,7 @@ contains
     call begin_unit_input(this, unit, stat)
     if (stat /= FYAJL_STATUS_OK) return
 
+    call capture_real_modes(this)
     do while (unit_input_available(this, unit_buffer_size))
       count = int(this%unit_last - this%unit_first + 1, int64)
       ! Pass the input separately from the parser without copying the suffix.
@@ -537,6 +563,7 @@ contains
     integer, intent(out) :: stat
 
     if (select_input_mode(this, buffer_input)) then
+      call capture_real_modes(this)
       call finish_input(this, stat)
     else
       stat = FYAJL_STATUS_ERROR
@@ -775,7 +802,7 @@ contains
         end if
         call this%callbacks%integer_value(integer_value, message)
       else
-        call convert_real(this%lexer%text(:this%lexer%length), real_value, ios)
+        call convert_real(this, real_value, ios)
         if (ios /= 0) then
           call fail(this, 'Real out of range or conversion failed', this%lexer%token_start)
           return
@@ -798,29 +825,54 @@ contains
 
   end subroutine dispatch
 
-  ! Convert a syntax-checked number token with an internal READ. Mask the
-  ! supported overflow, underflow, and inexact traps during conversion so the
-  ! parser can handle failures. Return a nonzero ios if the READ fails or the
-  ! result is nonfinite. Restore the caller's IEEE modes and flags before
-  ! returning to DISPATCH.
+  subroutine capture_real_modes(this)
+    class(fyajl_parser), intent(inout) :: this
 
-  subroutine convert_real(text, value, ios)
+    call ieee_get_modes(this%real_modes)
+    this%real_modes_ready = .false.
+  end subroutine capture_real_modes
 
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    use, intrinsic :: ieee_exceptions, only: ieee_status_type, ieee_get_status, ieee_set_status, &
+  ! Prepare the conversion modes on the first real in each public parsing
+  ! call. Preserve the other modes from the start of that call, even if a
+  ! callback has since changed them. Restore the current caller status before
+  ! dispatching the result or reporting a conversion error.
+  subroutine convert_real(this, value, ios)
+
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_nearest, ieee_set_rounding_mode
+    use, intrinsic :: ieee_exceptions, only: ieee_status_type, ieee_get_status, ieee_set_status, ieee_set_modes, &
         ieee_support_halting, ieee_set_halting_mode, ieee_overflow, ieee_underflow, ieee_inexact
 
-    character(*), intent(in) :: text
+    class(fyajl_parser), target, intent(inout) :: this
     real(real64), intent(out) :: value
     integer, intent(out) :: ios
 
     type(ieee_status_type) :: saved
+    type(c_ptr) :: endptr
+    integer :: length, terminator
 
     call ieee_get_status(saved)
-    if (ieee_support_halting(ieee_overflow)) call ieee_set_halting_mode(ieee_overflow, .false.)
-    if (ieee_support_halting(ieee_underflow)) call ieee_set_halting_mode(ieee_underflow, .false.)
-    if (ieee_support_halting(ieee_inexact)) call ieee_set_halting_mode(ieee_inexact, .false.)
-    read(text, *, iostat=ios) value
+    call ieee_set_modes(this%real_modes)
+    if (.not. this%real_modes_ready) then
+      if (ieee_support_halting(ieee_overflow)) call ieee_set_halting_mode(ieee_overflow, .false.)
+      if (ieee_support_halting(ieee_underflow)) call ieee_set_halting_mode(ieee_underflow, .false.)
+      if (ieee_support_halting(ieee_inexact)) call ieee_set_halting_mode(ieee_inexact, .false.)
+      call ieee_set_rounding_mode(ieee_nearest)
+      call ieee_get_modes(this%real_modes)
+      this%real_modes_ready = .true.
+    end if
+
+    length = this%lexer%length
+    associate (text => this%lexer%text)
+      if (this%use_strtod) then
+        terminator = length + 1
+        text(terminator:terminator) = c_null_char
+        value = c_strtod(c_loc(text(1:1)), endptr)
+        ios = 0
+        if (.not. c_associated(endptr, c_loc(text(terminator:terminator)))) ios = 1
+      else
+        read(text(:length), *, round='nearest', iostat=ios) value
+      end if
+    end associate
     if (ios == 0) then
       if (.not. ieee_is_finite(value)) ios = 1
     end if
@@ -1759,7 +1811,7 @@ contains
     type(source_position), intent(in) :: position
     if (.not. allocated(this%text)) then
       call this%grow_text(position)
-    else if (this%length == len(this%text)) then
+    else if (this%length == len(this%text) - 1) then
       call this%grow_text(position)
     end if
     if (allocated(this%message)) return
@@ -1773,7 +1825,7 @@ contains
     class(scanner), intent(inout) :: this
     type(source_position), intent(in) :: position
 
-    character(:), allocatable :: text
+    character(kind=c_char, len=:), allocatable :: text
     integer :: capacity, ios
 
     if (this%length == token_limit) then
@@ -1783,8 +1835,8 @@ contains
       return
     end if
 
-    capacity = max(128, 2*this%length)
-    allocate(character(min(token_limit, capacity)) :: text, stat=ios)
+    capacity = min(token_limit, max(128, 2*this%length))
+    allocate(character(kind=c_char, len=capacity + 1) :: text, stat=ios)
     if (ios /= 0) then
       this%message = 'Unable to allocate JSON token storage'
       this%error_at = position
