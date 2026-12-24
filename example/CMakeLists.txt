@@ -1,5 +1,5 @@
 add_library(config-example-support STATIC config_example.f90)
-target_link_libraries(config-example-support PUBLIC yajl_fort)
+target_link_libraries(config-example-support PUBLIC fYAJL::fyajl)
 
 foreach(program IN ITEMS run-config grid-config probe-config)
   add_executable(${program} ${program}.f90)

@@ -4,7 +4,7 @@ fYAJL installation guide
 Prerequisites
 -------------
 
-Use a Fortran 2018 compiler. The CMake build requires CMake 3.20.2 or newer.
+Use a Fortran 2018 compiler. The CMake build requires CMake 3.21 or newer.
 
 Tested compilers include GNU Fortran, NAG, Intel ifx, and LLVM Flang.
 
@@ -49,9 +49,12 @@ build, test, and install from the fYAJL source directory.
    ctest --test-dir build --output-on-failure
    cmake --install build
 
-CMake defaults to a ``Release`` build. Set ``CMAKE_BUILD_TYPE=Debug`` for
+Single-configuration generators default to a ``Release`` build. Set ``CMAKE_BUILD_TYPE=Debug`` for
 a debug build or ``CMAKE_Fortran_FLAGS`` for additional compiler flags.
-``BUILD_TESTS`` and ``BUILD_SHARED_LIBS`` are enabled by default.
+Standalone builds always include tests and examples. The library is shared
+by default. Set ``BUILD_SHARED_LIBS=OFF`` for a static library.
+Standalone static libraries use position-independent code by default.
+Set ``CMAKE_POSITION_INDEPENDENT_CODE=OFF`` to disable it.
 
 Using fYAJL in your CMake project
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -63,7 +66,7 @@ installed :ref:`fyajl_parser_type <fyajl>` module file. In your application's
 
 .. code-block:: cmake
 
-   cmake_minimum_required(VERSION 3.20.2)
+   cmake_minimum_required(VERSION 3.21)
    project(my_app LANGUAGES Fortran)
 
    find_package(fYAJL 2.0 CONFIG REQUIRED)
@@ -81,6 +84,31 @@ installation prefix and build.
 A version request such as ``find_package(fYAJL 1.0 CONFIG REQUIRED)``
 accepts a compatible release in the 1.x series.
 
+Embedding the source tree
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If your project includes the fYAJL source tree, use the same library target
+without a separate installation.
+
+.. code-block:: cmake
+
+   cmake_minimum_required(VERSION 3.21)
+   project(my_app LANGUAGES Fortran)
+
+   add_subdirectory(external/fyajl)
+   add_executable(my_app my_app.f90)
+   target_link_libraries(my_app PRIVATE fYAJL::fyajl)
+
+The parent controls the build type and ``BUILD_SHARED_LIBS``. Embedded builds
+omit examples, documentation and installation rules. To run the parser tests
+alongside your own, call ``enable_testing()`` in the top-level project and
+set ``FYAJL_BUILD_TESTING`` to ``ON`` before adding the subdirectory.
+
+With Intel Fortran, use the same module procedure naming convention for the
+library and its consumers. If you use ``-standard-semantics``, apply it to
+both through the toolchain or call ``add_compile_options(-standard-semantics)``
+before defining either target.
+
 Fortran Package Manager
 -----------------------
 
@@ -90,6 +118,23 @@ If you use fpm, build and test from the fYAJL source directory.
 
    fpm build
    fpm test
+
+To use fYAJL in an fpm application, add one of the following entries to
+your application's ``fpm.toml``. No separate installation is required.
+
+For a local checkout, specify the path relative to the application's manifest.
+
+.. code-block:: toml
+
+   [dependencies]
+   fyajl = { path = "external/fyajl" }
+
+To fetch a specific release from GitHub, pin the Git tag instead.
+
+.. code-block:: toml
+
+   [dependencies]
+   fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1" }
 
 .. _copy-the-source:
 

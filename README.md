@@ -45,7 +45,7 @@ directory.
 
 ### CMake
 
-Use CMake 3.20.2 or newer and replace `/path/to/install` with your
+Use CMake 3.21 or newer and replace `/path/to/install` with your
 installation prefix.
 
 ```sh
@@ -58,6 +58,19 @@ cmake --install build
 CMake projects can find the installed package with
 `find_package(fYAJL CONFIG REQUIRED)` and link to `fYAJL::fyajl`.
 
+Alternatively, embed the source tree directly in a Fortran project.
+
+```cmake
+add_subdirectory(external/fyajl)
+target_link_libraries(my_app PRIVATE fYAJL::fyajl)
+```
+
+Embedded builds inherit the parent’s compiler and library settings and add
+only the library by default. Set `FYAJL_BUILD_TESTING` to `ON` before
+`add_subdirectory()` to run the parser tests from fYAJL’s build directory.
+To include them in the parent’s test suite, also call `enable_testing()` in
+the top-level project.
+
 ### fpm
 
 If you use the Fortran Package Manager, you can build, test, and install
@@ -67,6 +80,23 @@ with these commands.
 fpm build
 fpm test
 fpm install --prefix /path/to/install
+```
+
+To use fYAJL in an fpm application, add one of the following entries to
+your application's `fpm.toml`. No separate installation is required.
+
+For a local checkout, specify the path relative to the application's manifest.
+
+```toml
+[dependencies]
+fyajl = { path = "external/fyajl" }
+```
+
+To fetch a specific release from GitHub, pin the Git tag instead.
+
+```toml
+[dependencies]
+fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1" }
 ```
 
 ### Compile the source with your application

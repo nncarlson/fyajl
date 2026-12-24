@@ -1,22 +1,29 @@
 set(LIB_MOD_DIR ${CMAKE_CURRENT_BINARY_DIR}/mod_files/fyajl_parser_type/)
 
-add_library(yajl_fort fyajl_parser_type.F90)
-add_library(fYAJL::fyajl ALIAS yajl_fort)
+add_library(fyajl fyajl_parser_type.F90)
+add_library(fYAJL::fyajl ALIAS fyajl)
 
-set_target_properties(yajl_fort PROPERTIES
-    EXPORT_NAME fyajl
-    OUTPUT_NAME fyajl
+set_target_properties(fyajl PROPERTIES
     Fortran_MODULE_DIRECTORY ${LIB_MOD_DIR}
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}
 )
 
-target_include_directories(yajl_fort PUBLIC
+target_include_directories(fyajl PUBLIC
     $<BUILD_INTERFACE:${LIB_MOD_DIR}>
     $<INSTALL_INTERFACE:lib>
 )
 
-install(TARGETS yajl_fort
+if(NOT PROJECT_IS_TOP_LEVEL)
+  return()
+endif()
+
+# Allow standalone static archives to be linked into shared libraries.
+if(NOT BUILD_SHARED_LIBS AND NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
+  set_property(TARGET fyajl PROPERTY POSITION_INDEPENDENT_CODE ON)
+endif()
+
+install(TARGETS fyajl
         EXPORT  fYAJLTargets
         LIBRARY DESTINATION lib
         ARCHIVE DESTINATION lib

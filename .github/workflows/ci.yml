@@ -72,6 +72,19 @@ jobs:
           cmake --build build-consumer --parallel
           ./build-consumer/consumer
 
+      - name: Build and test embedded consumer
+        env:
+          BUILD_SHARED: ${{ matrix.shared }}
+        run: |
+          cmake -S test/embedding -B build-embedded -DBUILD_SHARED_LIBS="$BUILD_SHARED"
+          cmake --build build-embedded --parallel
+          ctest --test-dir build-embedded --output-on-failure --no-tests=error
+          cmake -S test/embedding -B build-embedded -DFYAJL_BUILD_TESTING=ON
+          cmake --build build-embedded --parallel
+          ctest --test-dir build-embedded -R '^fyajl[.]' --output-on-failure --no-tests=error
+          cmake --install build-embedded --prefix "$RUNNER_TEMP/embedded-install"
+          test ! -s build-embedded/install_manifest.txt
+
   fpm:
     name: fpm (GCC 15)
     runs-on: ubuntu-24.04
