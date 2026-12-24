@@ -69,7 +69,8 @@ Embedded builds inherit the parent’s compiler and library settings and add
 only the library by default. Set `FYAJL_BUILD_TESTING` to `ON` before
 `add_subdirectory()` to run the parser tests from fYAJL’s build directory.
 To include them in the parent’s test suite, also call `enable_testing()` in
-the top-level project.
+the top-level project. To install fYAJL with your application, set
+`FYAJL_ENABLE_INSTALL` to `ON` before adding the subdirectory.
 
 ### fpm
 
@@ -96,7 +97,7 @@ To fetch a specific release from GitHub, pin the Git tag instead.
 
 ```toml
 [dependencies]
-fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1" }
+fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.1" }
 ```
 
 ### Compile the source with your application

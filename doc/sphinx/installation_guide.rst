@@ -17,12 +17,12 @@ Download a release tarball
 Download the prepared ``fyajl-<version>.tar.gz`` archive for the version you
 want to build from the `fYAJL Releases page
 <https://github.com/nncarlson/fyajl/releases>`_. For example, unpack the
-2.0 archive as follows.
+2.1.1 archive as follows.
 
 .. code-block:: sh
 
-   tar -xzf fyajl-2.0.tar.gz
-   cd fyajl-2.0
+   tar -xzf fyajl-2.1.1.tar.gz
+   cd fyajl-2.1.1
 
 Clone the repository
 ~~~~~~~~~~~~~~~~~~~~
@@ -100,7 +100,13 @@ without a separate installation.
    target_link_libraries(my_app PRIVATE fYAJL::fyajl)
 
 The parent controls the build type and ``BUILD_SHARED_LIBS``. Embedded builds
-omit examples, documentation and installation rules. To run the parser tests
+omit examples and documentation. To install the library, module, license and
+CMake package with your application, set ``FYAJL_ENABLE_INSTALL`` to ``ON``
+before adding fYAJL. Installation is disabled by default for embedded builds.
+Installable static libraries default to position-independent code unless the
+parent sets ``CMAKE_POSITION_INDEPENDENT_CODE``.
+
+To run the parser tests
 alongside your own, call ``enable_testing()`` in the top-level project and
 set ``FYAJL_BUILD_TESTING`` to ``ON`` before adding the subdirectory.
 
@@ -134,7 +140,7 @@ To fetch a specific release from GitHub, pin the Git tag instead.
 .. code-block:: toml
 
    [dependencies]
-   fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1" }
+   fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.1" }
 
 .. _copy-the-source:
 

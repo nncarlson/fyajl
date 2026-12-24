@@ -1,18 +1,18 @@
 # Preparing a release archive
 
-Set the release number in [VERSION](../VERSION), then commit the release
-files and tag that commit. For version 1.0, run these commands from the
+Set the three-component release number (`major.minor.patch`) in [VERSION](../VERSION), then commit the release
+files and tag that commit. For version 2.1.1, run these commands from the
 repository root after committing.
 
 ```sh
-git tag v1.0
+git tag -a v2.1.1 -m "fYAJL 2.1.1"
 scripts/make-release.sh dist
 ```
 
 The script checks that `VERSION` matches the tag, stages the tagged files,
 and stamps the release number into the staged `src/fyajl_parser_type.F90`. It
 compiles the file on its own and verifies the version it reports before
-creating `dist/fyajl-1.0.tar.gz`. Set `FC` to choose the compiler for
+creating `dist/fyajl-2.1.1.tar.gz`. Set `FC` to choose the compiler for
 this check. The default is `gfortran`.
 
 Publish the prepared tarball as the release asset. Users who want to

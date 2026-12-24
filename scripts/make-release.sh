@@ -12,8 +12,8 @@ fi
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(<"$repo_root/VERSION")
-if [[ ! $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-    die "VERSION must contain a major.minor or major.minor.patch release number."
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    die "VERSION must contain a major.minor.patch release number."
 fi
 
 tag="v$version"

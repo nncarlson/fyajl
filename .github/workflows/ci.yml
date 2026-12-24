@@ -84,6 +84,13 @@ jobs:
           ctest --test-dir build-embedded -R '^fyajl[.]' --output-on-failure --no-tests=error
           cmake --install build-embedded --prefix "$RUNNER_TEMP/embedded-install"
           test ! -s build-embedded/install_manifest.txt
+          cmake -S test/embedding -B build-embedded -DFYAJL_ENABLE_INSTALL=ON
+          cmake --build build-embedded --parallel
+          cmake --install build-embedded --prefix "$RUNNER_TEMP/embedded-install"
+          cmake -S test/packaging -B build-embedded-consumer \
+            -DfYAJL_DIR="$RUNNER_TEMP/embedded-install/lib/cmake/fYAJL"
+          cmake --build build-embedded-consumer --parallel
+          ./build-embedded-consumer/consumer
 
   fpm:
     name: fpm (GCC 15)

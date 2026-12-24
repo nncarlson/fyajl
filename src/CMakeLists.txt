@@ -15,10 +15,13 @@ target_include_directories(fyajl PUBLIC
 )
 
 if(NOT PROJECT_IS_TOP_LEVEL)
-  return()
+  option(FYAJL_ENABLE_INSTALL "Install fYAJL with the parent project" OFF)
+  if(NOT FYAJL_ENABLE_INSTALL)
+    return()
+  endif()
 endif()
 
-# Allow standalone static archives to be linked into shared libraries.
+# Allow installed static archives to be linked into shared libraries.
 if(NOT BUILD_SHARED_LIBS AND NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
   set_property(TARGET fyajl PROPERTY POSITION_INDEPENDENT_CODE ON)
 endif()
@@ -30,6 +33,8 @@ install(TARGETS fyajl
         RUNTIME DESTINATION bin
 )
 install(DIRECTORY "${LIB_MOD_DIR}" DESTINATION lib)
+
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION share/licenses/fYAJL)
 
 set(FYAJL_CMAKE_INSTALL_DIR lib/cmake/fYAJL)
 install(EXPORT fYAJLTargets
