@@ -11,7 +11,8 @@ auto-tests = false
 library = true
 
 [features]
-compiler.lfortran.flags = "--cpp-infer -DLFORTRAN_ISSUE22341"
+compiler.lfortran.flags = "--std=f23 --no-implicit-typing --no-implicit-arg-casting --separate-compilation"
+compiler.lfortran.preprocess.cpp.macros = ["LFORTRAN_ISSUE22341"]
 
 [profiles]
 default = ["compiler"]

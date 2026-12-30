@@ -142,6 +142,20 @@ To fetch a specific release from GitHub, pin the Git tag instead.
    [dependencies]
    fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.1" }
 
+When compiling a dependency, fpm 0.13.0 uses the application's compiler
+flags and ignores the compiler flags in the dependency's manifest.
+For LFortran, add the following settings to your application's ``fpm.toml``.
+
+.. code-block:: toml
+
+   [features]
+   compiler.lfortran.flags = "--std=f23 --no-implicit-arg-casting"
+
+   [profiles]
+   default = ["compiler"]
+
+If you already have a default profile, append ``"compiler"`` to its feature list.
+
 .. _copy-the-source:
 
 Copy the source into your project
