@@ -6,7 +6,7 @@ Prerequisites
 
 Use a Fortran 2018 compiler. The CMake build requires CMake 3.21 or newer.
 
-Tested compilers include GNU Fortran, NAG, Intel ifx, and LLVM Flang.
+Tested compilers include GNU Fortran, NAG, Intel ifx, LLVM Flang, and LFortran.
 
 Getting the source
 ------------------

@@ -1600,6 +1600,19 @@ contains
     call ieee_set_rounding_mode(ieee_down)
     call ieee_set_flag(ieee_inexact, .false.)
     call ieee_set_halting_mode(ieee_inexact, .true.)
+
+#ifdef LFORTRAN_ISSUE22341
+    ! LFortran reports IEEE support even when the setters have no effect.
+    ! https://github.com/lfortran/lfortran/issues/22341
+    call ieee_get_rounding_mode(rounding)
+    call ieee_get_halting_mode(ieee_inexact, halting)
+    if (.not. (rounding == ieee_down .and. halting)) then
+      call ieee_set_status(saved)
+      call skip_case('Could not enable downward rounding and halting on inexact (LFortran #22341)')
+      return
+    end if
+#endif
+
     call parser%parse_buffer('[0.1,-0.1]', stat)
     call ieee_get_rounding_mode(rounding)
     call ieee_get_halting_mode(ieee_inexact, halting)

@@ -23,6 +23,14 @@ if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
+# LFortran needs separate compilation to export INTENT(OUT) reset helpers
+# from shared libraries.
+add_compile_options(
+  "$<$<COMPILE_LANG_AND_ID:Fortran,LFortran>:--std=f23;--no-implicit-typing;--no-implicit-arg-casting>"
+  "$<$<COMPILE_LANG_AND_ID:Fortran,LFortran>:--separate-compilation>"
+)
+add_link_options("$<$<LINK_LANG_AND_ID:Fortran,LFortran>:--separate-compilation>")
+
 add_subdirectory(src)
 
 if(NOT PROJECT_IS_TOP_LEVEL)

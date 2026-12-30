@@ -10,10 +10,16 @@ auto-tests = false
 [install]
 library = true
 
+[features]
+compiler.lfortran.flags = "--cpp-infer -DLFORTRAN_ISSUE22341"
+
+[profiles]
+default = ["compiler"]
+
 [[test]]
 name = "native-parser"
 source-dir = "test"
-main = "native-parser.f90"
+main = "native-parser.F90"
 
 [[example]]
 name = "run-config"
