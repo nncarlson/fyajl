@@ -17,12 +17,12 @@ Download a release tarball
 Download the prepared ``fyajl-<version>.tar.gz`` archive for the version you
 want to build from the `fYAJL Releases page
 <https://github.com/nncarlson/fyajl/releases>`_. For example, unpack the
-2.1.1 archive as follows.
+2.1.2 archive as follows.
 
 .. code-block:: sh
 
-   tar -xzf fyajl-2.1.1.tar.gz
-   cd fyajl-2.1.1
+   tar -xzf fyajl-2.1.2.tar.gz
+   cd fyajl-2.1.2
 
 Clone the repository
 ~~~~~~~~~~~~~~~~~~~~
@@ -140,7 +140,7 @@ To fetch a specific release from GitHub, pin the Git tag instead.
 .. code-block:: toml
 
    [dependencies]
-   fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.1" }
+   fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.2" }
 
 When compiling a dependency, fpm 0.13.0 uses the application's compiler
 flags and ignores the compiler flags in the dependency's manifest.

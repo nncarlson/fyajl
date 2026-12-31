@@ -97,7 +97,7 @@ To fetch a specific release from GitHub, pin the Git tag instead.
 
 ```toml
 [dependencies]
-fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.1" }
+fyajl = { git = "https://github.com/nncarlson/fyajl.git", tag = "v2.1.2" }
 ```
 
 ### Compile the source with your application
