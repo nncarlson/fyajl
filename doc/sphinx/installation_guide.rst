@@ -103,7 +103,7 @@ The parent controls the build type and ``BUILD_SHARED_LIBS``. Embedded builds
 omit examples and documentation. To install the library, module, license and
 CMake package with your application, set ``FYAJL_ENABLE_INSTALL`` to ``ON``
 before adding fYAJL. Installation is disabled by default for embedded builds.
-Installable static libraries default to position-independent code unless the
+Static libraries default to position-independent code unless the
 parent sets ``CMAKE_POSITION_INDEPENDENT_CODE``.
 
 To run the parser tests

@@ -14,16 +14,16 @@ target_include_directories(fyajl PUBLIC
     $<INSTALL_INTERFACE:lib>
 )
 
+# Allow static archives to be linked into shared libraries.
+if(NOT BUILD_SHARED_LIBS AND NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
+  set_property(TARGET fyajl PROPERTY POSITION_INDEPENDENT_CODE ON)
+endif()
+
 if(NOT PROJECT_IS_TOP_LEVEL)
   option(FYAJL_ENABLE_INSTALL "Install fYAJL with the parent project" OFF)
   if(NOT FYAJL_ENABLE_INSTALL)
     return()
   endif()
-endif()
-
-# Allow installed static archives to be linked into shared libraries.
-if(NOT BUILD_SHARED_LIBS AND NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
-  set_property(TARGET fyajl PROPERTY POSITION_INDEPENDENT_CODE ON)
 endif()
 
 install(TARGETS fyajl
